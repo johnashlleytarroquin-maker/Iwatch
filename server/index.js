@@ -884,6 +884,92 @@ app.get('/api/admin/users', auth, role('admin'), wrap(async (req, res) => {
   });
 }));
 
+// Admin registers authorized responder personnel (remains 'pending' until approved)
+app.post('/api/admin/responders/register', auth, role('admin'), wrap(async (req, res) => {
+  const { username, firstName, middleName, lastName, password } = req.body || {};
+
+  const cleanUsername = String(username || '').trim().toLowerCase();
+  const cleanFirst = String(firstName || '').trim();
+  const cleanMiddle = String(middleName || '').trim();
+  const cleanLast = String(lastName || '').trim();
+  const rawPassword = String(password || '');
+
+  if (!cleanUsername || cleanUsername.length < 3) {
+    return res.status(400).json({ error: 'Username must be at least 3 characters.' });
+  }
+  if (!/^[a-z0-9_.-]+$/.test(cleanUsername)) {
+    return res.status(400).json({ error: 'Username can only contain letters, numbers, underscores, hyphens, and periods.' });
+  }
+  if (!cleanFirst) return res.status(400).json({ error: 'First Name is required.' });
+  if (!cleanMiddle) return res.status(400).json({ error: 'Middle Name is required.' });
+  if (!cleanLast) return res.status(400).json({ error: 'Last Name is required.' });
+  if (!rawPassword || rawPassword.length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+
+  const existingUsername = await findUserByIdentifier(cleanUsername);
+  if (existingUsername) {
+    return res.status(409).json({ error: 'That username is already taken. Please choose another.' });
+  }
+
+  const internalEmail = `${cleanUsername}@responders.iwatch.local`;
+  const existingEmail = await findUserByEmail(internalEmail);
+  if (existingEmail) {
+    return res.status(409).json({ error: 'An account with this username already exists.' });
+  }
+
+  const formatted = formatNameParts({
+    firstName: cleanFirst,
+    middleName: cleanMiddle,
+    lastName: cleanLast,
+  });
+
+  const newUser = await createUser({
+    name: formatted.fullName,
+    email: internalEmail,
+    password_hash: bcrypt.hashSync(rawPassword, 10),
+    role: 'responder',
+    status: 'pending',
+    id_number: null,
+    phone: null,
+  });
+
+  const metaPayload = {
+    username: cleanUsername,
+    firstName: formatted.firstName,
+    middleName: formatted.middleName,
+    middleInitial: formatted.middleInitial,
+    lastName: formatted.lastName,
+  };
+
+  await supabase.from('audit_log').insert({
+    actor_id: newUser.id,
+    action: 'user_profile_meta',
+    target_type: 'username',
+    target_id: newUser.id,
+    details: JSON.stringify(metaPayload),
+  });
+
+  await audit(
+    req.user.id,
+    'responder_registered',
+    'user',
+    newUser.id,
+    `${formatted.fullName} (@${cleanUsername}) — pending approval`
+  );
+
+  io.to('admins').emit('user:pending', {
+    id: newUser.id,
+    name: newUser.name,
+    role: newUser.role,
+  });
+
+  res.status(201).json({
+    user: publicUser(newUser, metaPayload),
+    message: 'Responder registered as PENDING. Approve the account in the Approvals tab to grant access.',
+  });
+}));
+
 // Approve / reject / disable / re-enable an account
 app.patch('/api/admin/users/:id', auth, role('admin'), wrap(async (req, res) => {
   const { status } = req.body || {};

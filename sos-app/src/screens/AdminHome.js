@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -7,6 +7,7 @@ import {
   Modal,
   Platform,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -31,6 +32,8 @@ export default function AdminHome() {
   const [tab, setTab] = useState('overview');
   const [stats, setStats] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [approvalsRefreshKey, setApprovalsRefreshKey] = useState(0);
 
   const loadStats = useCallback(async () => {
     try {
@@ -101,11 +104,17 @@ export default function AdminHome() {
               }}
               onPress={(r) => setSelectedId(r.id)}
               empty="No active campus emergencies at this time."
-              header={<Overview stats={stats} />}
+              header={<Overview stats={stats} onOpenRegister={() => setRegisterModalOpen(true)} />}
             />
           )}
-          {tab === 'approvals' && <Approvals onChanged={loadStats} />}
-          {tab === 'accounts' && <Accounts onChanged={loadStats} />}
+          {tab === 'approvals' && (
+            <Approvals
+              onChanged={loadStats}
+              onOpenRegister={() => setRegisterModalOpen(true)}
+              refreshTrigger={approvalsRefreshKey}
+            />
+          )}
+          {tab === 'accounts' && <Accounts onChanged={loadStats} onOpenRegister={() => setRegisterModalOpen(true)} />}
           {tab === 'history' && <History />}
         </FadeSlideView>
       </View>
@@ -133,12 +142,32 @@ export default function AdminHome() {
           dismissAlert();
         }}
       />
+
+      <RegisterResponderModal
+        visible={registerModalOpen}
+        onClose={() => setRegisterModalOpen(false)}
+        onRegistered={() => {
+          setRegisterModalOpen(false);
+          loadStats();
+          setApprovalsRefreshKey((k) => k + 1);
+          setTab('approvals');
+        }}
+      />
     </View>
   );
 }
 
+function formatHandle(u) {
+  if (u?.username) return `@${u.username}`;
+  const em = String(u?.email || '');
+  if (em.endsWith('@responders.iwatch.local') || em.endsWith('@users.iwatch.local')) {
+    return `@${em.split('@')[0]}`;
+  }
+  return em;
+}
+
 // ---------------------------------------------------------------- Overview
-function Overview({ stats }) {
+function Overview({ stats, onOpenRegister }) {
   const { width } = useResponsive();
   const colWidth = width < 400 ? '50%' : '33.33%';
   const tiles = [
@@ -167,13 +196,29 @@ function Overview({ stats }) {
           </View>
         ))}
       </View>
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={onOpenRegister}
+        style={s.registerBannerBtn}
+      >
+        <View style={s.registerBannerIcon}>
+          <Ionicons name="person-add" size={18} color="#fff" />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.registerBannerTitle}>Register Authorized Responder</Text>
+          <Text style={s.registerBannerSub} numberOfLines={1}>
+            Create responder account (pending until approved)
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={C.forest} />
+      </TouchableOpacity>
       <Text style={s.sectionHeader}>LIVE EMERGENCY DISPATCHES</Text>
     </View>
   );
 }
 
 // --------------------------------------------------------------- Approvals
-function Approvals({ onChanged }) {
+function Approvals({ onChanged, onOpenRegister, refreshTrigger = 0 }) {
   const { socket } = useAuth();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -191,7 +236,7 @@ function Approvals({ onChanged }) {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refreshTrigger]);
 
   useEffect(() => {
     if (!socket) return undefined;
@@ -221,41 +266,49 @@ function Approvals({ onChanged }) {
       keyExtractor={(u) => String(u.id)}
       contentContainerStyle={{ padding: 16, paddingBottom: 36 }}
       refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={C.blue} />}
+      ListHeaderComponent={
+        <Btn
+          title="+ REGISTER RESPONDER PERSONNEL"
+          onPress={onOpenRegister}
+          color={C.forest}
+          icon={<Ionicons name="person-add" size={17} color="#fff" />}
+          style={{ marginBottom: 14 }}
+        />
+      }
       ListEmptyComponent={
         loading ? (
           <ActivityIndicator size="large" color={C.blue} style={{ marginTop: 40 }} />
         ) : (
-          <Empty icon="checkmark-done-circle-outline" text="All registrations reviewed." subtext="No pending responder approvals." />
+          <Empty icon="checkmark-done-circle-outline" text="All registrations reviewed." subtext="No pending responder approvals. Tap above to register new responder personnel." />
         )
       }
       renderItem={({ item: u }) => (
         <Card style={s.approvalCard}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
             <Avatar uri={u.avatar} name={u.name} size="sm" style={{ marginRight: 10 }} />
-            <View style={{ flex: 1 }}>
-              <Text style={s.userName}>{u.name}</Text>
-              <Text style={s.userEmail}>{u.email}</Text>
+            <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+              <Text style={s.userName} numberOfLines={1}>{u.name}</Text>
+              <Text style={s.userEmail} numberOfLines={1}>{formatHandle(u)}</Text>
             </View>
-            <Badge text={u.role.toUpperCase()} color={C.blue} />
+            <Badge text="PENDING" color={C.amberDark} bg={C.amberBg} size="sm" />
           </View>
 
           <View style={s.metaRow}>
-            <Ionicons name="card-outline" size={14} color={C.sub} style={{ marginRight: 4 }} />
-            <Text style={s.metaText}>
-              {u.idNumber ? `ID: ${u.idNumber}` : 'No ID given'}
-              {u.phone ? ` • Phone: ${u.phone}` : ''}
+            <Ionicons name="shield-outline" size={14} color={C.sub} style={{ marginRight: 4 }} />
+            <Text style={[s.metaText, { flex: 1 }]}>
+              Role: {u.role.toUpperCase()} • Awaiting Official Responder Approval
             </Text>
           </View>
-          <Text style={s.timeAgoText}>Requested {timeAgo(u.createdAt)}</Text>
+          <Text style={s.timeAgoText}>Registered {timeAgo(u.createdAt)}</Text>
 
-          <View style={{ flexDirection: 'row', marginTop: 12 }}>
+          <View style={{ flexDirection: 'row', marginTop: 12, gap: 8 }}>
             <Btn
               title="Approve Responder"
               color={C.green}
               small
               icon={<Ionicons name="checkmark" size={16} color="#fff" />}
               onPress={() => act(u, 'approved')}
-              style={{ flex: 1, marginRight: 8 }}
+              style={{ flex: 1 }}
             />
             <Btn
               title="Reject"
@@ -276,7 +329,7 @@ function Approvals({ onChanged }) {
 // ---------------------------------------------------------------- Accounts
 const STATUS_COLOR = { approved: C.green, pending: C.amber, rejected: C.red, disabled: C.gray };
 
-function Accounts({ onChanged }) {
+function Accounts({ onChanged, onOpenRegister }) {
   const [role, setRole] = useState('');
   const [q, setQ] = useState('');
   const [users, setUsers] = useState([]);
@@ -359,6 +412,17 @@ function Accounts({ onChanged }) {
           <Chip label="Students" selected={role === 'student'} onPress={() => setRole('student')} />
           <Chip label="Responders" selected={role === 'responder'} onPress={() => setRole('responder')} />
         </View>
+        {onOpenRegister ? (
+          <Btn
+            title="+ Register Responder Personnel"
+            onPress={onOpenRegister}
+            small
+            outline
+            color={C.forest}
+            icon={<Ionicons name="person-add-outline" size={15} color={C.forest} />}
+            style={{ marginTop: 4, marginBottom: 4 }}
+          />
+        ) : null}
       </View>
 
       <FlatList
@@ -388,7 +452,7 @@ function Accounts({ onChanged }) {
                   )}
                 </View>
                 <Text style={s.userEmail} numberOfLines={1}>
-                  {u.role.toUpperCase()} • {u.email}
+                  {u.role.toUpperCase()} • {formatHandle(u)}
                 </Text>
               </View>
               <Badge text={u.status.toUpperCase()} color={STATUS_COLOR[u.status] || C.gray} />
@@ -484,6 +548,7 @@ const REPORT_VERB = {
 
 const USER_TEXT = {
   register: (who) => `${who} registered new account`,
+  responder_registered: (who, d) => `${who} registered responder ${d}`,
   approved: (who, d) => `${who} approved ${d}`,
   enabled: (who, d) => `${who} re-enabled ${d}`,
   rejected: (who, d) => `${who} rejected ${d}`,
@@ -556,6 +621,188 @@ function History() {
         )}
       />
     </View>
+  );
+}
+
+// ----------------------------------------- Register Authorized Responder Modal
+function RegisterResponderModal({ visible, onClose, onRegistered }) {
+  const { padH, topInset, modalBottomInset } = useResponsive();
+  const [username, setUsername] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [middleName, setMiddleName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [password, setPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const firstRef = useRef(null);
+  const middleRef = useRef(null);
+  const lastRef = useRef(null);
+  const passRef = useRef(null);
+
+  useEffect(() => {
+    if (visible) {
+      setUsername('');
+      setFirstName('');
+      setMiddleName('');
+      setLastName('');
+      setPassword('');
+      setSaving(false);
+    }
+  }, [visible]);
+
+  const submit = async () => {
+    const cleanUser = username.trim().toLowerCase();
+    const cleanFirst = firstName.trim();
+    const cleanMiddle = middleName.trim();
+    const cleanLast = lastName.trim();
+
+    if (cleanUser.length < 3) {
+      Alert.alert('Username Required', 'Username must be at least 3 characters.');
+      return;
+    }
+    if (!cleanFirst) {
+      Alert.alert('First Name Required', 'Please enter the responder’s first name.');
+      return;
+    }
+    if (!cleanMiddle) {
+      Alert.alert('Middle Name Required', 'Please enter the responder’s middle name.');
+      return;
+    }
+    if (!cleanLast) {
+      Alert.alert('Last Name Required', 'Please enter the responder’s last name.');
+      return;
+    }
+    if (password.length < 8) {
+      Alert.alert('Password Too Short', 'Password must be at least 8 characters long.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await api.post('/api/admin/responders/register', {
+        username: cleanUser,
+        firstName: cleanFirst,
+        middleName: cleanMiddle,
+        lastName: cleanLast,
+        password,
+      });
+      Alert.alert(
+        'Responder Registered (Pending)',
+        res.message || 'Account created as PENDING. Review and approve it in the Approvals tab to grant Responder Dashboard access.'
+      );
+      onRegistered(res.user);
+    } catch (e) {
+      Alert.alert('Registration Failed', e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const formReady =
+    username.trim().length >= 3 &&
+    firstName.trim().length > 0 &&
+    middleName.trim().length > 0 &&
+    lastName.trim().length > 0 &&
+    password.length >= 8;
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={{ flex: 1, backgroundColor: C.bg }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <View style={[s.regHeader, { paddingTop: topInset, paddingHorizontal: padH }]}>
+          <TouchableOpacity onPress={onClose} style={s.regCloseBtn}>
+            <Ionicons name="close" size={22} color={C.text} />
+          </TouchableOpacity>
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <Text style={s.regHeaderTitle}>REGISTER RESPONDER</Text>
+            <Text style={s.regHeaderSub}>Authorized Campus Safety Personnel</Text>
+          </View>
+          <View style={{ width: 36 }} />
+        </View>
+
+        <ScrollView
+          contentContainerStyle={{
+            padding: padH,
+            paddingBottom: modalBottomInset + 32,
+            width: '100%',
+            maxWidth: 520,
+            alignSelf: 'center',
+          }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={s.pendingNoticeCard}>
+            <Ionicons name="time-outline" size={18} color="#B45309" style={{ marginRight: 8, marginTop: 1 }} />
+            <Text style={s.pendingNoticeText}>
+              Registered responder accounts remain PENDING until reviewed and approved by the Admin. Only admin-approved accounts can log in to the Responder Dashboard.
+            </Text>
+          </View>
+
+          <View style={s.regFormCard}>
+            <Field
+              label="Username *"
+              value={username}
+              onChangeText={(t) => setUsername(t.replace(/[^a-zA-Z0-9_.-]/g, ''))}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="e.g. officer.juan"
+              returnKeyType="next"
+              onSubmitEditing={() => firstRef.current?.focus()}
+            />
+            <Field
+              ref={firstRef}
+              label="First Name *"
+              value={firstName}
+              onChangeText={setFirstName}
+              placeholder="Enter first name"
+              returnKeyType="next"
+              onSubmitEditing={() => middleRef.current?.focus()}
+            />
+            <Field
+              ref={middleRef}
+              label="Middle Name *"
+              value={middleName}
+              onChangeText={setMiddleName}
+              placeholder="Enter middle name"
+              returnKeyType="next"
+              onSubmitEditing={() => lastRef.current?.focus()}
+            />
+            <Field
+              ref={lastRef}
+              label="Last Name *"
+              value={lastName}
+              onChangeText={setLastName}
+              placeholder="Enter last name"
+              returnKeyType="next"
+              onSubmitEditing={() => passRef.current?.focus()}
+            />
+            <Field
+              ref={passRef}
+              label="Password (Min. 8 characters) *"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              placeholder="At least 8 characters"
+              returnKeyType="done"
+              onSubmitEditing={() => formReady && submit()}
+            />
+
+            <Btn
+              title="REGISTER RESPONDER (PENDING REVIEW)"
+              onPress={submit}
+              color={C.forest}
+              loading={saving}
+              disabled={!formReady || saving}
+              icon={<Ionicons name="person-add" size={18} color="#fff" />}
+              style={{ marginTop: 6 }}
+            />
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
@@ -758,5 +1005,87 @@ const s = StyleSheet.create({
     fontSize: 9,
     fontWeight: '800',
     color: C.green,
+  },
+  registerBannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderWidth: 1.5,
+    borderColor: C.forestBorder,
+    borderRadius: 14,
+    padding: 12,
+    marginTop: 12,
+    ...SHADOWS.sm,
+  },
+  registerBannerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: C.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  registerBannerTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: C.text,
+  },
+  registerBannerSub: {
+    fontSize: 11.5,
+    color: C.sub,
+    marginTop: 1,
+  },
+  regHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 14,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  regCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: C.cardSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  regHeaderTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: C.text,
+    letterSpacing: 0.5,
+  },
+  regHeaderSub: {
+    fontSize: 11,
+    color: C.sub,
+    fontWeight: '600',
+  },
+  pendingNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  pendingNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#92400E',
+    lineHeight: 17,
+  },
+  regFormCard: {
+    backgroundColor: '#fff',
+    borderRadius: 18,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: C.borderLight,
+    ...SHADOWS.md,
   },
 });
