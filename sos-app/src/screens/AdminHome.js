@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   RefreshControl,
   StyleSheet,
   Text,
@@ -15,6 +17,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useReports } from '../useReports';
+import { useResponsive } from '../responsive';
 import { Avatar, Badge, Btn, Card, Chip, Empty, Field, Header, TabBar } from '../ui';
 import { ACTIVE, C, SHADOWS, fmtTime, timeAgo } from '../theme';
 import AlertModal from '../components/AlertModal';
@@ -131,6 +134,8 @@ export default function AdminHome() {
 
 // ---------------------------------------------------------------- Overview
 function Overview({ stats }) {
+  const { width } = useResponsive();
+  const colWidth = width < 400 ? '50%' : '33.33%';
   const tiles = [
     { label: 'Active Now', value: stats?.activeReports ?? 0, color: C.red, bg: C.redBg, icon: 'warning-outline' },
     { label: 'Active Responders', value: stats?.responders ?? 0, color: C.forest, bg: C.forestBg, icon: 'shield-checkmark' },
@@ -144,7 +149,7 @@ function Overview({ stats }) {
     <View style={{ marginBottom: 10 }}>
       <View style={s.statsGrid}>
         {tiles.map((t) => (
-          <View key={t.label} style={s.statCol}>
+          <View key={t.label} style={[s.statCol, { width: colWidth }]}>
             <View style={s.statCard}>
               <View style={[s.statIconCircle, { backgroundColor: t.bg }]}>
                 <Ionicons name={t.icon} size={18} color={t.color} />
@@ -344,7 +349,7 @@ function Accounts({ onChanged }) {
           ) : null}
         </View>
 
-        <View style={{ flexDirection: 'row', marginTop: 4 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 4 }}>
           <Chip label="All Accounts" selected={role === ''} onPress={() => setRole('')} />
           <Chip label="Students" selected={role === 'student'} onPress={() => setRole('student')} />
           <Chip label="Responders" selected={role === 'responder'} onPress={() => setRole('responder')} />
@@ -367,9 +372,9 @@ function Accounts({ onChanged }) {
           <Card style={s.accountCard}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
               <Avatar uri={u.avatar} name={u.name} size="sm" style={{ marginRight: 10 }} />
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Text style={s.userName}>{u.name}</Text>
+              <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Text style={[s.userName, { flexShrink: 1 }]} numberOfLines={1}>{u.name}</Text>
                   {u.isOnline && (
                     <View style={s.onlinePill}>
                       <View style={s.onlineDotSmall} />
@@ -377,7 +382,7 @@ function Accounts({ onChanged }) {
                     </View>
                   )}
                 </View>
-                <Text style={s.userEmail}>
+                <Text style={s.userEmail} numberOfLines={1}>
                   {u.role.toUpperCase()} • {u.email}
                 </Text>
               </View>
@@ -386,17 +391,17 @@ function Accounts({ onChanged }) {
 
             <View style={s.metaRow}>
               <Ionicons name="information-circle-outline" size={14} color={C.sub} style={{ marginRight: 4 }} />
-              <Text style={s.metaText}>
+              <Text style={[s.metaText, { flex: 1 }]}>
                 {u.idNumber ? `ID: ${u.idNumber}` : 'No ID'}
                 {u.phone ? ` • ${u.phone}` : ''} • Joined {fmtTime(u.createdAt)}
               </Text>
             </View>
 
             {u.role !== 'admin' && (
-              <View style={{ flexDirection: 'row', marginTop: 12, borderTopWidth: 1, borderTopColor: C.borderLight, paddingTop: 10 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, borderTopWidth: 1, borderTopColor: C.borderLight, paddingTop: 10 }}>
                 {u.status === 'approved' && (
                   <>
-                    <Btn title="Disable" small outline color={C.red} onPress={() => confirmDisable(u)} style={{ marginRight: 8 }} />
+                    <Btn title="Disable" small outline color={C.red} onPress={() => confirmDisable(u)} />
                     <Btn title="Reset Password" small outline color={C.blue} onPress={() => setResetFor(u)} />
                   </>
                 )}
@@ -405,7 +410,7 @@ function Accounts({ onChanged }) {
                 )}
                 {u.status === 'pending' && (
                   <>
-                    <Btn title="Approve" small color={C.green} onPress={() => setStatus(u, 'approved')} style={{ marginRight: 8 }} />
+                    <Btn title="Approve" small color={C.green} onPress={() => setStatus(u, 'approved')} />
                     <Btn title="Reject" small outline color={C.red} onPress={() => setStatus(u, 'rejected')} />
                   </>
                 )}
@@ -420,8 +425,11 @@ function Accounts({ onChanged }) {
 
       {/* Password Reset Modal */}
       <Modal visible={!!resetFor} transparent animationType="fade" onRequestClose={() => setResetFor(null)}>
-        <View style={s.modalOverlay}>
-          <View style={s.resetCard}>
+        <KeyboardAvoidingView
+          style={s.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={[s.resetCard, { maxWidth: 440, width: '100%', alignSelf: 'center' }]}>
             <Text style={s.resetTitle}>Reset Password</Text>
             <Text style={s.resetSub}>Setting new password for {resetFor?.name}</Text>
             <Field
@@ -454,7 +462,7 @@ function Accounts({ onChanged }) {
               />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -512,7 +520,7 @@ function History() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: 'row', padding: 16, paddingBottom: 6 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', padding: 16, paddingBottom: 6 }}>
         <Chip label="All Logs" selected={type === ''} onPress={() => setType('')} />
         <Chip label="User Accounts" selected={type === 'user'} onPress={() => setType('user')} />
         <Chip label="Incidents" selected={type === 'report'} onPress={() => setType('report')} />

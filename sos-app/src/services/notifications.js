@@ -179,3 +179,39 @@ export async function presentEmergencyNotification(report, user) {
     console.warn('[notifications] Failed to present emergency notification:', e);
   }
 }
+
+/**
+ * Present a local notification when an authorized responder posts a Group Chat message or Backup Request.
+ */
+export async function presentGcNotification(chatMsg, user) {
+  if (!user || user.role !== 'responder' || !chatMsg) return;
+  if (chatMsg.senderId === user.id) return;
+
+  try {
+    const isBackup = chatMsg.messageType === 'backup_request';
+    const title = isBackup
+      ? `🆘 BACKUP REQUEST (${chatMsg.urgency || 'HIGH'}) — ${chatMsg.senderName}`
+      : `💬 Responder GC — ${chatMsg.senderName}`;
+    const body =
+      isBackup && chatMsg.backupLocation
+        ? `${chatMsg.backupLocation}: ${chatMsg.message}`
+        : chatMsg.message;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        data: {
+          type: isBackup ? 'gc_backup_request' : 'gc_message',
+          reportId: chatMsg.reportId || null,
+        },
+        channelId: 'emergency-alerts',
+        sound: isBackup ? 'emergency_alarm' : 'default',
+        priority: isBackup
+          ? Notifications.AndroidNotificationPriority.MAX
+          : Notifications.AndroidNotificationPriority.HIGH,
+      },
+      trigger: null,
+    }).catch(() => {});
+  } catch {}
+}

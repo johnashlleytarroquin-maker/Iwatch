@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar, Badge, Card, Chip, Empty, TypeIcon } from '../ui';
 import { ACTIVE, C, SHADOWS, STATUS, fmtTime, reportClassificationInfo, timeAgo } from '../theme';
+import { useResponsive } from '../responsive';
 
 const STAGES = [
   { key: 'open', label: 'Reported' },
@@ -51,6 +52,7 @@ export default function TransactionSummary({
   headerTitle = 'Transaction Summary',
   headerSubtitle = 'Complete details and status of every emergency report',
 }) {
+  const { padH, isSmallPhone } = useResponsive();
   const [filter, setFilter] = useState('all');
 
   const counts = useMemo(() => {
@@ -80,7 +82,7 @@ export default function TransactionSummary({
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: C.bg }}
-      contentContainerStyle={s.container}
+      contentContainerStyle={[s.container, { paddingHorizontal: padH, width: '100%', maxWidth: 680, alignSelf: 'center' }]}
       refreshControl={
         onRefresh ? (
           <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.forest} />
@@ -101,22 +103,22 @@ export default function TransactionSummary({
       </View>
 
       {/* Summary KPI Totals */}
-      <View style={s.kpiGrid}>
-        <View style={s.kpiCard}>
+      <View style={[s.kpiGrid, isSmallPhone && { flexWrap: 'wrap' }]}>
+        <View style={[s.kpiCard, isSmallPhone && s.kpiCardHalf]}>
           <Text style={s.kpiValue}>{counts.total}</Text>
-          <Text style={s.kpiLabel}>TOTAL</Text>
+          <Text style={s.kpiLabel} numberOfLines={1}>TOTAL</Text>
         </View>
-        <View style={[s.kpiCard, counts.active > 0 && s.kpiCardActive]}>
+        <View style={[s.kpiCard, isSmallPhone && s.kpiCardHalf, counts.active > 0 && s.kpiCardActive]}>
           <Text style={[s.kpiValue, counts.active > 0 && { color: C.red }]}>{counts.active}</Text>
-          <Text style={[s.kpiLabel, counts.active > 0 && { color: C.red }]}>ACTIVE</Text>
+          <Text style={[s.kpiLabel, counts.active > 0 && { color: C.red }]} numberOfLines={1}>ACTIVE</Text>
         </View>
-        <View style={s.kpiCard}>
+        <View style={[s.kpiCard, isSmallPhone && s.kpiCardHalf]}>
           <Text style={[s.kpiValue, { color: C.forest }]}>{counts.resolved}</Text>
-          <Text style={s.kpiLabel}>RESOLVED</Text>
+          <Text style={[s.kpiLabel]} numberOfLines={1}>RESOLVED</Text>
         </View>
-        <View style={s.kpiCard}>
+        <View style={[s.kpiCard, isSmallPhone && s.kpiCardHalf]}>
           <Text style={[s.kpiValue, { color: C.sub }]}>{counts.cancelled}</Text>
-          <Text style={s.kpiLabel}>CANCELLED</Text>
+          <Text style={s.kpiLabel} numberOfLines={1}>CANCELLED</Text>
         </View>
       </View>
 
@@ -230,6 +232,8 @@ export default function TransactionSummary({
                             done && { color: C.text, fontWeight: '800' },
                           ]}
                           numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
                         >
                           {stage.label}
                         </Text>
@@ -410,6 +414,7 @@ const s = StyleSheet.create({
   },
   kpiCard: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: '#fff',
     borderRadius: 12,
     paddingVertical: 10,
@@ -418,6 +423,10 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.borderLight,
     ...SHADOWS.sm,
+  },
+  kpiCardHalf: {
+    flex: 0,
+    width: '48%',
   },
   kpiCardActive: {
     backgroundColor: C.redBg,

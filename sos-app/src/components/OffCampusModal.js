@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Linking,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -11,10 +12,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { Btn } from '../ui';
 import { C, SHADOWS } from '../theme';
 import { CAMPUS_CONFIG } from '../config';
+import { useResponsive } from '../responsive';
 
 /**
  * Intelligent 911 Fallback Modal.
- * Appears when a student triggers SOS from outside the SNSU 500m campus boundary.
+ * Appears when a student triggers SOS from outside the SNSU campus boundary.
  */
 export default function OffCampusModal({
   visible,
@@ -22,6 +24,7 @@ export default function OffCampusModal({
   onProceedRecord,
   onDismiss,
 }) {
+  const { modalMaxWidth, modalMaxHeight, padH } = useResponsive();
   const call911 = () => {
     Linking.openURL(`tel:${CAMPUS_CONFIG.emergencyHotline}`).catch(() => {});
   };
@@ -29,49 +32,60 @@ export default function OffCampusModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onDismiss}>
       <View style={s.overlay}>
-        <View style={s.card}>
-          {/* Header Icon */}
-          <View style={s.iconCircle}>
-            <Ionicons name="location-outline" size={38} color="#DC2626" />
-          </View>
+        <ScrollView
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+            paddingHorizontal: padH,
+            paddingVertical: 24,
+          }}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={[s.card, { maxWidth: modalMaxWidth, maxHeight: modalMaxHeight }]}>
+            {/* Header Icon */}
+            <View style={s.iconCircle}>
+              <Ionicons name="location-outline" size={38} color="#DC2626" />
+            </View>
 
-          {/* Title */}
-          <Text style={s.title}>OUTSIDE CAMPUS BOUNDARY</Text>
-          <Text style={s.subTitle}>Surigao del Norte State University (Main Campus)</Text>
+            {/* Title */}
+            <Text style={s.title}>OUTSIDE CAMPUS BOUNDARY</Text>
+            <Text style={s.subTitle}>Surigao del Norte State University (Main Campus)</Text>
 
-          {/* Distance Badge */}
-          <View style={s.distanceBadge}>
-            <Ionicons name="navigate" size={14} color="#B45309" style={{ marginRight: 6 }} />
-            <Text style={s.distanceText}>
-              You are approximately {distanceFormatted} from campus grounds
-            </Text>
-          </View>
+            {/* Distance Badge */}
+            <View style={s.distanceBadge}>
+              <Ionicons name="navigate" size={14} color="#B45309" style={{ marginRight: 6, flexShrink: 0 }} />
+              <Text style={s.distanceText}>
+                You are approximately {distanceFormatted} from campus grounds
+              </Text>
+            </View>
 
-          {/* Action Buttons */}
-          <Btn
-            title=" CALL 911 EMERGENCY NOW"
-            onPress={call911}
-            color="#DC2626"
-            style={{ width: '100%', paddingVertical: 16, marginBottom: 10, ...SHADOWS.md }}
-            textStyle={{ fontWeight: '900', fontSize: 16 }}
-            icon={<Ionicons name="call" size={20} color="#fff" />}
-          />
-
-          {onProceedRecord ? (
+            {/* Action Buttons */}
             <Btn
-              title="Submit Incident Record Only (Off-Campus)"
-              onPress={onProceedRecord}
-              color={C.blue}
-              outline
-              style={{ width: '100%', marginBottom: 10 }}
-              textStyle={{ fontWeight: '700', fontSize: 13 }}
+              title="CALL 911 EMERGENCY NOW"
+              onPress={call911}
+              color="#DC2626"
+              style={{ width: '100%', paddingVertical: 15, marginTop: 14, marginBottom: 10, ...SHADOWS.md }}
+              textStyle={{ fontWeight: '900', fontSize: 15 }}
+              icon={<Ionicons name="call" size={20} color="#fff" />}
             />
-          ) : null}
 
-          <TouchableOpacity onPress={onDismiss} style={s.dismissBtn}>
-            <Text style={s.dismissText}>Dismiss & Return</Text>
-          </TouchableOpacity>
-        </View>
+            {onProceedRecord ? (
+              <Btn
+                title="Submit Incident Record Only (Off-Campus)"
+                onPress={onProceedRecord}
+                color={C.blue}
+                outline
+                style={{ width: '100%', marginBottom: 10 }}
+                textStyle={{ fontWeight: '700', fontSize: 13 }}
+              />
+            ) : null}
+
+            <TouchableOpacity onPress={onDismiss} style={s.dismissBtn}>
+              <Text style={s.dismissText}>Dismiss &amp; Return</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -81,34 +95,31 @@ const s = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.72)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
   },
   card: {
     width: '100%',
     maxWidth: 420,
     backgroundColor: '#fff',
     borderRadius: 20,
-    padding: 22,
+    padding: 20,
     alignItems: 'center',
     ...SHADOWS.lg,
   },
   iconCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     backgroundColor: '#FEE2E2',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   title: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '900',
     color: '#111827',
     textAlign: 'center',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   subTitle: {
     fontSize: 12,
@@ -122,16 +133,19 @@ const s = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FEF3C7',
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 14,
     marginTop: 12,
     borderWidth: 1,
     borderColor: '#FDE68A',
+    maxWidth: '100%',
   },
   distanceText: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '700',
     color: '#92400E',
+    textAlign: 'center',
   },
   infoBox: {
     backgroundColor: '#F9FAFB',

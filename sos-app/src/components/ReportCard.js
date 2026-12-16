@@ -23,12 +23,12 @@ export default function ReportCard({ report, onPress, showStudent = true }) {
           <TypeIcon typeKey={t.isPending ? 'other' : report.type} size={22} color={t.color} />
         </View>
 
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Text style={s.title}>{t.label}</Text>
+            <Text style={[s.title, { flexShrink: 1 }]} numberOfLines={1}>{t.label}</Text>
             {isUrgent && <View style={s.urgentDot} />}
           </View>
-          <Text style={s.sub}>
+          <Text style={s.sub} numberOfLines={1}>
             Case #{report.id} • {timeAgo(report.createdAt)}
             {t.isPending ? ' • Pending Classification' : ''}
           </Text>
@@ -139,6 +139,8 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
     borderTopWidth: 1,
     borderTopColor: C.borderLight,
     paddingTop: 8,
@@ -147,9 +149,11 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    minWidth: 0,
     marginRight: 8,
   },
   studentText: {
+    flexShrink: 1,
     fontSize: 12,
     color: C.sub,
     fontWeight: '600',

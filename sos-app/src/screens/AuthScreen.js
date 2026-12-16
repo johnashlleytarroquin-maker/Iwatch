@@ -15,9 +15,11 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { Btn, Field, TOP } from '../ui';
 import { C, SHADOWS } from '../theme';
+import { useResponsive } from '../responsive';
 
 export default function AuthScreen() {
   const { login } = useAuth();
+  const { padH, topInset, isSmallPhone } = useResponsive();
   const [mode, setMode] = useState('login'); // 'login' | 'register'
 
   // Sign In inputs (Username & Password only)
@@ -187,9 +189,12 @@ export default function AuthScreen() {
       <ScrollView
         ref={scrollViewRef}
         contentContainerStyle={{
-          paddingHorizontal: 24,
-          paddingTop: TOP + (keyboardVisible ? 6 : 16),
+          paddingHorizontal: isSmallPhone ? 16 : padH,
+          paddingTop: topInset + (keyboardVisible ? 4 : 12),
           paddingBottom: dynamicPaddingBottom,
+          width: '100%',
+          maxWidth: 480,
+          alignSelf: 'center',
         }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"

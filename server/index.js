@@ -5,7 +5,6 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Server } = require('socket.io');
 const { detectAndTranslateText, processVoiceAudio } = require('./voiceAi');
-const { askBackupChatbot } = require('./backupBot');
 const {
   supabase,
   JWT_SECRET,
@@ -28,6 +27,8 @@ const {
   getTimeline,
   getAuditHistory,
   getStats,
+  getResponderChatMessages,
+  saveResponderChatMessage,
 } = require('./db');
 
 const PORT = process.env.PORT || 3000;
@@ -512,104 +513,114 @@ app.get('/api/reports/:id', auth, wrap(async (req, res) => {
   res.json({ report, timeline });
 }));
 
-// ---------- Responder Backup Chatbot & Backup Assistance ----------
-async function getOtherRespondersSummary(currentUserId) {
+// ---------- Responder-Only Group Chat (GC) & Backup Coordination ----------
+async function getRespondersDirectory(currentUserId) {
   const allResponders = await getUsers({ role: 'responder', status: 'approved' }).catch(() => []);
-  const otherResponders = allResponders.filter((u) => u.id !== currentUserId);
   const presence = getPresenceSummary();
-  const onlineOthers = (presence.onlineResponders || []).filter((r) => r.id !== currentUserId);
+  const onlineList = presence.onlineResponders || [];
   return {
-    totalOtherResponders: otherResponders.length,
-    onlineCount: onlineOthers.length,
-    onlineNames: onlineOthers.map((r) => r.name),
+    totalResponders: allResponders.length,
+    otherRespondersCount: allResponders.filter((u) => u.id !== currentUserId).length,
+    onlineCount: onlineList.length,
+    onlineResponders: onlineList,
   };
 }
 
-// Responder communicates with Backup Chatbot to evaluate / prepare backup request
-app.post('/api/reports/:id/backup-chat', auth, role('responder', 'admin'), wrap(async (req, res) => {
-  const report = await getReport(Number(req.params.id));
-  if (!report) return res.status(404).json({ error: 'Report not found' });
-
-  const { message, history } = req.body || {};
-  const availableResponders = await getOtherRespondersSummary(req.user.id);
-  const bot = await askBackupChatbot({
-    message,
-    history: Array.isArray(history) ? history : [],
-    report,
-    responderName: req.user.name,
-    availableCount: availableResponders.totalOtherResponders,
-    onlineNames: availableResponders.onlineNames,
-  });
-
-  res.json({
-    ...bot,
-    availableResponders,
-  });
+// Exclusively for registered & approved responders (role === 'responder')
+app.get('/api/responder-chat', auth, role('responder'), wrap(async (req, res) => {
+  const [messages, directory] = await Promise.all([
+    getResponderChatMessages(100),
+    getRespondersDirectory(req.user.id),
+  ]);
+  res.json({ messages, ...directory });
 }));
 
-// Assigned / first responder dispatches backup request to all other available responders
-app.post('/api/reports/:id/backup-request', auth, role('responder', 'admin'), wrap(async (req, res) => {
-  const current = await getReport(Number(req.params.id));
-  if (!current) return res.status(404).json({ error: 'Report not found' });
-  if (!ACTIVE.includes(current.status)) {
-    return res.status(409).json({ error: `Cannot request backup on a ${current.status} incident` });
+// Post a group chat message or backup assistance request to all authorized responders
+app.post('/api/responder-chat', auth, role('responder'), wrap(async (req, res) => {
+  const cleanMsg = String(req.body?.message || '').trim().slice(0, 600);
+  const messageType = req.body?.messageType === 'backup_request' ? 'backup_request' : 'text';
+  const reportId = req.body?.reportId ? Number(req.body.reportId) : null;
+  const urgency = String(req.body?.urgency || 'HIGH').toUpperCase() === 'CRITICAL' ? 'CRITICAL' : 'HIGH';
+  let backupLocation = req.body?.backupLocation ? String(req.body.backupLocation).trim().slice(0, 200) : null;
+
+  if (!cleanMsg && messageType !== 'backup_request') {
+    return res.status(400).json({ error: 'Message cannot be empty.' });
   }
 
-  const supportType = String(req.body?.supportType || 'General Backup').trim().slice(0, 60);
-  const urgency = String(req.body?.urgency || 'HIGH').toUpperCase() === 'CRITICAL' ? 'CRITICAL' : 'HIGH';
-  const loc = String(
-    req.body?.location || current.confirmedLocation || current.locationText || 'Reported Emergency Location'
-  )
-    .trim()
-    .slice(0, 200);
-  const message = String(
-    req.body?.message || `Backup assistance requested by ${req.user.name} at ${loc}`
-  )
-    .trim()
-    .slice(0, 250);
+  let linkedReport = null;
+  if (reportId) {
+    linkedReport = await getReport(reportId);
+    if (linkedReport && !backupLocation) {
+      backupLocation =
+        linkedReport.confirmedLocation || linkedReport.locationText || 'Reported Emergency Location';
+    }
+  }
 
-  const backupReq = {
-    id: Date.now(),
-    requestedById: req.user.id,
-    requestedByName: req.user.name,
-    supportType,
-    urgency,
-    location: loc,
-    message,
-    status: 'pending',
-    createdAt: new Date().toISOString(),
-  };
+  const finalMessage =
+    cleanMsg ||
+    (linkedReport
+      ? `Requesting immediate responder backup at ${backupLocation || 'scene'} for Case #${linkedReport.id}.`
+      : `Requesting immediate responder backup at ${backupLocation || 'campus scene'}.`);
 
-  const metaMap = await getReportMetaMap([current.id]);
-  const prevMeta = metaMap.get(current.id) || {};
-  const prevRequests = Array.isArray(prevMeta.backupRequests) ? prevMeta.backupRequests : [];
-
-  await saveReportMeta(req.user.id, current.id, {
-    ...prevMeta,
-    backupRequests: [...prevRequests, backupReq],
+  const chatMessage = await saveResponderChatMessage({
+    senderId: req.user.id,
+    senderName: req.user.name,
+    message: finalMessage,
+    messageType,
+    reportId: linkedReport ? linkedReport.id : null,
+    backupLocation,
+    urgency: messageType === 'backup_request' ? urgency : null,
   });
 
-  const report = await getReport(current.id);
-  await audit(req.user.id, 'backup_requested', 'report', current.id, `${supportType} (${urgency}) at ${loc}`);
+  // Also attach structured backup request to the active incident so ReportDetail & alerts track it
+  if (messageType === 'backup_request' && linkedReport && ACTIVE.includes(linkedReport.status)) {
+    const backupReq = {
+      id: chatMessage.id || Date.now(),
+      requestedById: req.user.id,
+      requestedByName: req.user.name,
+      supportType: 'Backup Assistance',
+      urgency,
+      location: backupLocation || 'Reported Emergency Location',
+      message: finalMessage,
+      status: 'pending',
+      createdAt: chatMessage.createdAt,
+    };
+    const metaMap = await getReportMetaMap([linkedReport.id]);
+    const prevMeta = metaMap.get(linkedReport.id) || {};
+    const prevRequests = Array.isArray(prevMeta.backupRequests) ? prevMeta.backupRequests : [];
+    await saveReportMeta(req.user.id, linkedReport.id, {
+      ...prevMeta,
+      backupRequests: [...prevRequests, backupReq],
+    });
+    const updatedReport = await getReport(linkedReport.id);
+    await audit(req.user.id, 'backup_requested', 'report', linkedReport.id, `GC Backup (${urgency}): ${finalMessage}`);
+    io.to('staff').emit('report:update', updatedReport);
+    io.to('responders').emit('backup:request', { report: updatedReport, backupRequest: backupReq });
+  }
 
-  io.to('staff').emit('report:update', report);
-  io.to('staff').emit('backup:request', { report, backupRequest: backupReq });
+  // Real-time broadcast strictly to authorized responders
+  io.to('responders').emit('gc:message', chatMessage);
 
-  // Notify all OTHER approved responders via urgent Expo push
-  let notifiedCount = 0;
+  // Send push notification to other approved responders
   try {
     const responders = await getApprovedRespondersWithPushToken();
     const targets = (responders || []).filter((r) => r.id !== req.user.id && r.push_token);
-    notifiedCount = targets.length;
     if (targets.length > 0) {
+      const isBackup = messageType === 'backup_request';
       const pushMsgs = targets.map((r) => ({
         to: r.push_token,
-        title: `BACKUP REQUEST (${urgency}): ${supportType}`,
-        body: `${req.user.name} needs assistance at ${loc}. "${message}"`,
-        sound: 'emergency_alarm.mp3',
-        priority: 'high',
+        title: isBackup
+          ? `BACKUP NEEDED (${urgency}) — ${req.user.name}`
+          : `Responder Group Chat — ${req.user.name}`,
+        body: isBackup && backupLocation ? `${backupLocation}: ${finalMessage}` : finalMessage,
+        sound: isBackup ? 'emergency_alarm.mp3' : 'default',
+        priority: isBackup ? 'high' : 'normal',
         channelId: 'emergency-alerts',
-        data: { reportId: report.id, type: 'backup_request', backupRequestId: backupReq.id },
+        data: {
+          type: isBackup ? 'gc_backup_request' : 'gc_message',
+          reportId: linkedReport?.id || null,
+          chatMessageId: chatMessage.id,
+        },
       }));
       fetch('https://exp.host/--/api/v2/push/send', {
         method: 'POST',
@@ -619,16 +630,11 @@ app.post('/api/reports/:id/backup-request', auth, role('responder', 'admin'), wr
     }
   } catch {}
 
-  const available = await getOtherRespondersSummary(req.user.id);
-  res.status(201).json({
-    report,
-    backupRequest: backupReq,
-    notifiedResponders: Math.max(notifiedCount, available.onlineCount, available.totalOtherResponders),
-  });
+  res.status(201).json({ chatMessage });
 }));
 
-// Another available responder accepts the backup request and responds to the location
-app.post('/api/reports/:id/backup-respond', auth, role('responder', 'admin'), wrap(async (req, res) => {
+// Another available responder accepts a backup request and posts confirmation in Responder GC
+app.post('/api/reports/:id/backup-respond', auth, role('responder'), wrap(async (req, res) => {
   const current = await getReport(Number(req.params.id));
   if (!current) return res.status(404).json({ error: 'Report not found' });
   if (!ACTIVE.includes(current.status)) {
@@ -662,16 +668,27 @@ app.post('/api/reports/:id/backup-respond', auth, role('responder', 'admin'), wr
   const report = await getReport(current.id);
   await audit(req.user.id, 'backup_accepted', 'report', current.id, `${req.user.name} responding as backup`);
 
+  const loc = current.confirmedLocation || current.locationText || 'emergency scene';
+  const confirmChatMsg = await saveResponderChatMessage({
+    senderId: req.user.id,
+    senderName: req.user.name,
+    message: `I am responding as backup for Case #${current.id} (${loc}). On my way!`,
+    messageType: 'text',
+    reportId: current.id,
+    backupLocation: loc,
+  });
+
   const latestReq = nextRequests[nextRequests.length - 1] || null;
+  io.to('responders').emit('gc:message', confirmChatMsg);
   io.to('staff').emit('report:update', report);
-  io.to('staff').emit('backup:accepted', {
+  io.to('responders').emit('backup:accepted', {
     report,
     responderId: req.user.id,
     responderName: req.user.name,
     requestedById: latestReq?.requestedById || report.responderId || null,
   });
 
-  res.json({ report });
+  res.json({ report, chatMessage: confirmChatMsg });
 }));
 
 // Responder updates progress & selects official Emergency Classification upon resolution
@@ -918,6 +935,7 @@ io.on('connection', (socket) => {
   const u = socket.user;
   socket.join(`user:${u.id}`);
   if (u.role !== 'student') socket.join('staff');
+  if (u.role === 'responder') socket.join('responders');
   if (u.role === 'admin') socket.join('admins');
 
   // Track user presence

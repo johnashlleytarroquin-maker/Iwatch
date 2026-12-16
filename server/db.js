@@ -399,6 +399,81 @@ async function getStats() {
   };
 }
 
+// ---------- Responder Group Chat Helpers (stored in audit_log with target_type='responder_gc') ----------
+async function getResponderChatMessages(limit = 80) {
+  const { data, error } = await supabase
+    .from('audit_log')
+    .select('id, actor_id, action, target_id, details, created_at, actor:users!actor_id(name, avatar)')
+    .eq('target_type', 'responder_gc')
+    .order('id', { ascending: false })
+    .limit(limit);
+
+  if (error || !data) return [];
+
+  return data.reverse().map((row) => {
+    let payload = {};
+    try {
+      payload = JSON.parse(row.details || '{}');
+    } catch {}
+    return {
+      id: row.id,
+      senderId: row.actor_id,
+      senderName: row.actor?.name || payload.senderName || 'Responder',
+      senderAvatar: row.actor?.avatar || null,
+      message: payload.message || '',
+      messageType: payload.messageType || (row.action === 'gc_backup_request' ? 'backup_request' : 'text'),
+      reportId: row.target_id && row.target_id > 0 ? row.target_id : payload.reportId || null,
+      backupLocation: payload.backupLocation || null,
+      urgency: payload.urgency || null,
+      createdAt: row.created_at,
+    };
+  });
+}
+
+async function saveResponderChatMessage({
+  senderId,
+  senderName,
+  message,
+  messageType = 'text',
+  reportId = null,
+  backupLocation = null,
+  urgency = null,
+}) {
+  const detailsObj = {
+    senderName,
+    message,
+    messageType,
+    reportId: reportId || null,
+    backupLocation: backupLocation || null,
+    urgency: urgency || null,
+  };
+  const { data, error } = await supabase
+    .from('audit_log')
+    .insert({
+      actor_id: senderId,
+      action: messageType === 'backup_request' ? 'gc_backup_request' : 'gc_message',
+      target_type: 'responder_gc',
+      target_id: reportId ? Number(reportId) : 0,
+      details: JSON.stringify(detailsObj),
+    })
+    .select('id, actor_id, action, target_id, details, created_at, actor:users!actor_id(name, avatar)')
+    .single();
+
+  if (error) throw error;
+  return {
+    id: data.id,
+    senderId: data.actor_id,
+    senderName: data.actor?.name || senderName || 'Responder',
+    senderAvatar: data.actor?.avatar || null,
+    message,
+    messageType,
+    reportId: reportId ? Number(reportId) : null,
+    backupLocation: backupLocation || null,
+    urgency: urgency || null,
+    createdAt: data.created_at,
+  };
+}
+
 module.exports = {
   supabase,
   JWT_SECRET,
@@ -421,4 +496,6 @@ module.exports = {
   getTimeline,
   getAuditHistory,
   getStats,
+  getResponderChatMessages,
+  saveResponderChatMessage,
 };

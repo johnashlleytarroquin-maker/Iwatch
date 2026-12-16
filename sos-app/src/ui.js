@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { C, SHADOWS } from './theme';
+import { useResponsive } from './responsive';
 
 export const TOP = Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 52;
 
@@ -106,6 +107,7 @@ export function Btn({
   style,
   textStyle,
 }) {
+  const { isSmallPhone, bottomInset, padH, topInset } = useResponsive();
   const off = disabled || loading;
   const isOutline = outline;
   return (
@@ -116,6 +118,7 @@ export function Btn({
       style={[
         s.btn,
         small && s.btnSmall,
+        isSmallPhone && { paddingHorizontal: small ? 10 : 14 },
         isOutline
           ? { borderColor: color, borderWidth: 1.5, backgroundColor: 'transparent' }
           : { backgroundColor: color, ...SHADOWS.sm },
@@ -132,6 +135,7 @@ export function Btn({
             style={[
               s.btnText,
               small && s.btnTextSmall,
+              isSmallPhone && { fontSize: small ? 12 : 14 },
               isOutline && { color },
               !isOutline && (color === C.gold || color === C.amber || color === '#FABC11') && { color: '#0E2012', fontWeight: '900' },
               textStyle,
@@ -253,8 +257,9 @@ export function Chip({ label, icon, selected, onPress, color = C.blue }) {
 }
 
 export function Header({ title, subtitle, right, backAction }) {
+  const { topInset, padH, isSmallPhone } = useResponsive();
   return (
-    <View style={s.header}>
+    <View style={[s.header, { paddingTop: topInset, paddingHorizontal: padH }]}>
       <View style={s.headerRow}>
         {backAction ? (
           <TouchableOpacity
@@ -265,8 +270,8 @@ export function Header({ title, subtitle, right, backAction }) {
             <Ionicons name="arrow-back" size={22} color={C.text} />
           </TouchableOpacity>
         ) : null}
-        <View style={{ flex: 1 }}>
-          <Text style={s.headerTitle} numberOfLines={1}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[s.headerTitle, isSmallPhone && { fontSize: 17 }]} numberOfLines={1}>
             {title}
           </Text>
           {subtitle ? (
@@ -282,6 +287,7 @@ export function Header({ title, subtitle, right, backAction }) {
 }
 
 export function TabBar({ tabs, active, onChange }) {
+  const { bottomInset, isSmallPhone } = useResponsive();
   const getTabIcon = (key, on) => {
     switch (key) {
       case 'sos':
@@ -294,6 +300,8 @@ export function TabBar({ tabs, active, onChange }) {
         return <Ionicons name={on ? 'document-text' : 'document-text-outline'} size={22} color={on ? C.forest : C.muted} />;
       case 'live':
         return <Ionicons name={on ? 'warning' : 'warning-outline'} size={22} color={on ? C.red : C.muted} />;
+      case 'gc':
+        return <Ionicons name={on ? 'chatbubbles' : 'chatbubbles-outline'} size={22} color={on ? C.forest : C.muted} />;
       case 'history':
         return <Ionicons name={on ? 'archive' : 'archive-outline'} size={22} color={on ? C.blue : C.muted} />;
       case 'overview':
@@ -308,7 +316,7 @@ export function TabBar({ tabs, active, onChange }) {
   };
 
   return (
-    <View style={s.tabBarContainer}>
+    <View style={[s.tabBarContainer, { paddingBottom: bottomInset }]}>
       <View style={s.tabBar}>
         {tabs.map((t) => {
           const on = t.key === active;
@@ -337,8 +345,11 @@ export function TabBar({ tabs, active, onChange }) {
               </View>
               <Text
                 numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
                 style={[
                   s.tabLabel,
+                  isSmallPhone && { fontSize: 10 },
                   on ? { color: activeColor, fontWeight: '700' } : { color: C.muted },
                 ]}
               >
@@ -395,6 +406,8 @@ const s = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     letterSpacing: 0.2,
+    flexShrink: 1,
+    textAlign: 'center',
   },
   btnTextSmall: {
     fontSize: 13,

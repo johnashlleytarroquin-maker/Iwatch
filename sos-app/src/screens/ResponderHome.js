@@ -18,8 +18,9 @@ import { useReports } from '../useReports';
 import { Avatar, Badge, Btn, Card, Field, Header, TabBar, TOP } from '../ui';
 import { ACTIVE, C, SHADOWS, fmtTime } from '../theme';
 import { api, getToken } from '../api';
+import { useResponsive } from '../responsive';
 import AlertModal from '../components/AlertModal';
-import BackupChatbotModal from '../components/BackupChatbotModal';
+import ResponderGroupChat from '../components/ResponderGroupChat';
 import ReportDetail from '../components/ReportDetail';
 import ReportList, { sortActive } from '../components/ReportList';
 import TransactionSummary from '../components/TransactionSummary';
@@ -28,6 +29,7 @@ import { ResponderService } from '../services/responderService';
 
 export default function ResponderHome() {
   const { user, logout, socket, updateUser } = useAuth();
+  const { isSmallPhone, padH, topInset, modalMaxWidth, modalMaxHeight } = useResponsive();
   const {
     reports,
     loading,
@@ -37,10 +39,12 @@ export default function ResponderHome() {
     dismissAlert,
     backupAlert,
     dismissBackupAlert,
+    gcUnread,
+    clearGcUnread,
   } = useReports();
   const [tab, setTab] = useState('live');
   const [selectedId, setSelectedId] = useState(null);
-  const [chatbotReportId, setChatbotReportId] = useState(null);
+  const [gcPrefillReport, setGcPrefillReport] = useState(null);
   const [backupAccepting, setBackupAccepting] = useState(false);
   const [presence, setPresence] = useState({ activeResponders: 1, activeUsers: 1 });
   const [profileOpen, setProfileOpen] = useState(false);
@@ -87,9 +91,13 @@ export default function ResponderHome() {
   const active = sortActive(reports.filter((r) => ACTIVE.includes(r.status)));
   const history = reports.filter((r) => !ACTIVE.includes(r.status));
   const selected = reports.find((r) => r.id === selectedId) || null;
-  const chatbotReport = reports.find((r) => r.id === chatbotReportId) || null;
-  const primaryActive = active.find((r) => r.responderId === user?.id) || active[0] || null;
   const waiting = active.filter((r) => r.status === 'open').length;
+
+  useEffect(() => {
+    if (tab === 'gc' && gcUnread > 0) {
+      clearGcUnread();
+    }
+  }, [tab, gcUnread, clearGcUnread]);
 
   const acceptIncomingBackup = async () => {
     if (!backupAlert?.report?.id || backupAccepting) return;
@@ -113,19 +121,19 @@ export default function ResponderHome() {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       {/* Top Header */}
-      <View style={s.topHeader}>
+      <View style={[s.topHeader, { paddingTop: topInset, paddingHorizontal: padH }]}>
         <TouchableOpacity
           activeOpacity={0.8}
           onPress={() => setProfileOpen(true)}
           style={s.profileHeaderBtn}
         >
           <View style={{ position: 'relative' }}>
-            <Avatar uri={user?.avatar} name={user?.name} size="md" color={C.forest} />
+            <Avatar uri={user?.avatar} name={user?.name} size={isSmallPhone ? 'sm' : 'md'} color={C.forest} />
             <View style={s.onlineDot} />
           </View>
           <View style={{ marginLeft: 10, flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Text style={s.greetingName} numberOfLines={1}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+              <Text style={[s.greetingName, isSmallPhone && { fontSize: 15 }, { flexShrink: 1 }]} numberOfLines={1}>
                 {user?.name}
               </Text>
               <View style={s.dutyBadge}>
@@ -159,35 +167,35 @@ export default function ResponderHome() {
       </View>
 
       {/* Dispatch Metrics Dashboard Card */}
-      <View style={s.metricsContainer}>
-        <View style={[s.metricCard, waiting > 0 && s.metricCardUrgent]}>
+      <View style={[s.metricsContainer, { paddingHorizontal: padH, flexWrap: isSmallPhone ? 'wrap' : 'nowrap' }]}>
+        <View style={[s.metricCard, isSmallPhone && s.metricCardHalf, waiting > 0 && s.metricCardUrgent]}>
           <View style={s.metricHeader}>
             <Ionicons name="notifications-outline" size={13} color={waiting > 0 ? C.red : C.sub} />
-            <Text style={[s.metricLabel, waiting > 0 && { color: C.red }]}>WAITING</Text>
+            <Text style={[s.metricLabel, waiting > 0 && { color: C.red }]} numberOfLines={1}>WAITING</Text>
           </View>
           <Text style={[s.metricVal, waiting > 0 && { color: C.red }]}>{waiting}</Text>
         </View>
 
-        <View style={s.metricCard}>
+        <View style={[s.metricCard, isSmallPhone && s.metricCardHalf]}>
           <View style={s.metricHeader}>
             <Ionicons name="flash-outline" size={13} color={C.sub} />
-            <Text style={s.metricLabel}>ACTIVE</Text>
+            <Text style={s.metricLabel} numberOfLines={1}>ACTIVE</Text>
           </View>
           <Text style={s.metricVal}>{active.length}</Text>
         </View>
 
-        <View style={s.metricCard}>
+        <View style={[s.metricCard, isSmallPhone && s.metricCardHalf]}>
           <View style={s.metricHeader}>
             <View style={s.pulseGreenMini} />
-            <Text style={[s.metricLabel, { color: C.green }]}>ON DUTY</Text>
+            <Text style={[s.metricLabel, { color: C.green }]} numberOfLines={1}>ON DUTY</Text>
           </View>
           <Text style={[s.metricVal, { color: C.green }]}>{presence.activeResponders}</Text>
         </View>
 
-        <View style={s.metricCard}>
+        <View style={[s.metricCard, isSmallPhone && s.metricCardHalf]}>
           <View style={s.metricHeader}>
             <Ionicons name="people-outline" size={13} color={C.sub} />
-            <Text style={s.metricLabel}>CAMPUS</Text>
+            <Text style={[s.metricLabel, isSmallPhone && { fontSize: 9 }]} numberOfLines={1}>CAMPUS</Text>
           </View>
           <Text style={s.metricVal}>{presence.activeUsers}</Text>
         </View>
@@ -195,49 +203,37 @@ export default function ResponderHome() {
 
       <View style={{ flex: 1 }}>
         {tab === 'live' ? (
-          <>
-            {primaryActive ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => setChatbotReportId(primaryActive.id)}
-                style={s.backupBotBar}
-              >
-                <View style={s.backupBotIcon}>
-                  <Ionicons name="chatbubbles" size={18} color="#fff" />
+          <ReportList
+            data={active}
+            loading={loading}
+            onRefresh={reload}
+            onPress={(r) => setSelectedId(r.id)}
+            empty={
+              <View style={s.allClearBox}>
+                <View style={s.allClearIconCircle}>
+                  <Ionicons name="shield-checkmark" size={42} color={C.forest} />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.backupBotTitle}>Backup Assistance Chatbot</Text>
-                  <Text style={s.backupBotSub} numberOfLines={1}>
-                    Tap to request backup responders for Case #{primaryActive.id}
-                  </Text>
+                <Text style={s.allClearTitle}>Campus Perimeter All Clear</Text>
+                <Text style={s.allClearSub}>
+                  No active emergencies reported. You are actively on duty to receive incoming SOS alerts.
+                </Text>
+                <View style={s.liveMonitorPill}>
+                  <View style={s.pulseDotGreen} />
+                  <Text style={s.liveMonitorText}>24/7 BACKGROUND MONITORING ACTIVE</Text>
                 </View>
-                <View style={s.backupBotBadge}>
-                  <Text style={s.backupBotBadgeText}>OPEN BOT</Text>
-                </View>
-              </TouchableOpacity>
-            ) : null}
-            <ReportList
-              data={active}
-              loading={loading}
-              onRefresh={reload}
-              onPress={(r) => setSelectedId(r.id)}
-              empty={
-                <View style={s.allClearBox}>
-                  <View style={s.allClearIconCircle}>
-                    <Ionicons name="shield-checkmark" size={42} color={C.forest} />
-                  </View>
-                  <Text style={s.allClearTitle}>Campus Perimeter All Clear</Text>
-                  <Text style={s.allClearSub}>
-                    No active emergencies reported. You are actively on duty to receive incoming SOS alerts.
-                  </Text>
-                  <View style={s.liveMonitorPill}>
-                    <View style={s.pulseDotGreen} />
-                    <Text style={s.liveMonitorText}>24/7 BACKGROUND MONITORING ACTIVE</Text>
-                  </View>
-                </View>
-              }
-            />
-          </>
+              </View>
+            }
+          />
+        ) : tab === 'gc' ? (
+          <ResponderGroupChat
+            activeReports={active}
+            prefillReport={gcPrefillReport}
+            onClearPrefill={() => setGcPrefillReport(null)}
+            onReportUpdated={patch}
+            onOpenReport={(rid) => {
+              setSelectedId(rid);
+            }}
+          />
         ) : tab === 'history' ? (
           <ReportList
             data={history}
@@ -261,20 +257,28 @@ export default function ResponderHome() {
 
       <TabBar
         active={tab}
-        onChange={setTab}
+        onChange={(nextTab) => {
+          setTab(nextTab);
+          if (nextTab === 'gc') clearGcUnread();
+        }}
         tabs={[
           { key: 'live', label: 'Live Alerts', badge: waiting },
+          { key: 'gc', label: 'Group Chat', badge: gcUnread },
           { key: 'history', label: 'History' },
           { key: 'summary', label: 'Summary' },
         ]}
       />
 
-      <ReportDetail report={selected} onClose={() => setSelectedId(null)} onChanged={patch} />
-      <BackupChatbotModal
-        visible={Boolean(chatbotReport)}
-        report={chatbotReport}
-        onClose={() => setChatbotReportId(null)}
-        onBackupDispatched={(updated) => patch(updated)}
+      <ReportDetail
+        report={selected}
+        onClose={() => setSelectedId(null)}
+        onChanged={patch}
+        onRequestBackupInChat={(r) => {
+          setSelectedId(null);
+          setGcPrefillReport(r);
+          clearGcUnread();
+          setTab('gc');
+        }}
       />
       <AlertModal
         report={alertReport}
@@ -294,7 +298,11 @@ export default function ResponderHome() {
         onRequestClose={dismissBackupAlert}
       >
         <View style={s.backupOverlay}>
-          <View style={s.backupModalCard}>
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 18 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={[s.backupModalCard, { maxWidth: modalMaxWidth, maxHeight: modalMaxHeight, width: '100%', alignSelf: 'center' }]}>
             <View style={s.backupBeaconPill}>
               <Ionicons name="megaphone" size={14} color="#fff" style={{ marginRight: 6 }} />
               <Text style={s.backupBeaconText}>
@@ -345,7 +353,8 @@ export default function ResponderHome() {
               outline
               textStyle={{ color: '#fff' }}
             />
-          </View>
+            </View>
+          </ScrollView>
         </View>
       </Modal>
 
@@ -710,6 +719,7 @@ const s = StyleSheet.create({
   },
   metricCard: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: C.bg,
     borderRadius: 12,
     paddingVertical: 8,
@@ -717,6 +727,10 @@ const s = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderColor: C.borderLight,
+  },
+  metricCardHalf: {
+    flex: 0,
+    width: '48%',
   },
   metricCardUrgent: {
     backgroundColor: '#FEF2F2',
@@ -936,55 +950,9 @@ const s = StyleSheet.create({
     color: C.text,
     marginTop: 2,
   },
-  backupBotBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 4,
-    padding: 12,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: C.forestBorder,
-    ...SHADOWS.sm,
-  },
-  backupBotIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: C.forest,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  backupBotTitle: {
-    fontSize: 13.5,
-    fontWeight: '900',
-    color: C.text,
-  },
-  backupBotSub: {
-    fontSize: 11.5,
-    color: C.sub,
-    marginTop: 1,
-  },
-  backupBotBadge: {
-    backgroundColor: C.forestBg,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    marginLeft: 8,
-  },
-  backupBotBadgeText: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: C.forest,
-  },
   backupOverlay: {
     flex: 1,
     backgroundColor: 'rgba(127, 29, 29, 0.94)',
-    justifyContent: 'center',
-    padding: 20,
   },
   backupModalCard: {
     backgroundColor: '#991B1B',

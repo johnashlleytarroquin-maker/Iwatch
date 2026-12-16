@@ -14,7 +14,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { Avatar, Badge, Btn, Card, Header, TypeIcon } from '../ui';
 import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo } from '../theme';
-import BackupChatbotModal from './BackupChatbotModal';
+import { useResponsive } from '../responsive';
 
 const ORDER = ['open', 'acknowledged', 'on_the_way'];
 
@@ -22,20 +22,20 @@ export default function ReportDetail({
   report,
   onClose,
   onChanged,
+  onRequestBackupInChat,
   readOnly = false,
   showStudent = true,
 }) {
   const { user } = useAuth();
+  const { padH, modalMaxWidth, modalMaxHeight, height } = useResponsive();
   const [busy, setBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
-  const [chatbotOpen, setChatbotOpen] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
   const [selectedClassification, setSelectedClassification] = useState(null);
 
   useEffect(() => {
     if (!report) return;
     setResolveModalOpen(false);
-    setChatbotOpen(false);
     setSelectedClassification(report.classifiedByResponder ? report.type : null);
   }, [report?.id, report?.status]);
 
@@ -115,16 +115,18 @@ export default function ReportDetail({
           }
         />
 
-        <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 48 }}>
+        <ScrollView contentContainerStyle={{ padding: padH, paddingBottom: 48, width: '100%', maxWidth: 680, alignSelf: 'center' }}>
           {/* Status Progression Bar */}
           <View style={s.statusBanner}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <View style={[s.statusIconCircle, { backgroundColor: st.bg }]}>
                 <Ionicons name={st.icon || 'alert-circle'} size={24} color={st.color} />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
                 <Text style={s.statusBannerLabel}>INCIDENT STATUS</Text>
-                <Text style={[s.statusBannerTitle, { color: st.color }]}>{st.label.toUpperCase()}</Text>
+                <Text style={[s.statusBannerTitle, { color: st.color }]} numberOfLines={2}>
+                  {st.label.toUpperCase()}
+                </Text>
               </View>
               <Badge text={st.short} color={st.color} bg={st.bg} />
             </View>
@@ -328,14 +330,16 @@ export default function ReportDetail({
                   style={{ marginBottom: 10 }}
                 />
               )}
-              <Btn
-                title="BACKUP CHATBOT / REQUEST ASSISTANCE"
-                onPress={() => setChatbotOpen(true)}
-                outline
-                color={C.red}
-                icon={<Ionicons name="chatbubbles-outline" size={18} color={C.red} />}
-                style={{ marginBottom: 10, backgroundColor: '#FEF2F2' }}
-              />
+              {onRequestBackupInChat ? (
+                <Btn
+                  title="REQUEST BACKUP IN RESPONDER GC"
+                  onPress={() => onRequestBackupInChat(report)}
+                  outline
+                  color={C.red}
+                  icon={<Ionicons name="chatbubbles-outline" size={18} color={C.red} />}
+                  style={{ marginBottom: 10, backgroundColor: '#FEF2F2' }}
+                />
+              ) : null}
               <Btn
                 title="MARK INCIDENT AS RESOLVED"
                 onPress={confirmResolve}
@@ -355,13 +359,13 @@ export default function ReportDetail({
           onRequestClose={() => setResolveModalOpen(false)}
         >
           <View style={s.resolveOverlay}>
-            <View style={s.resolveCard}>
+            <View style={[s.resolveCard, { maxWidth: modalMaxWidth, maxHeight: modalMaxHeight, width: '100%', alignSelf: 'center' }]}>
               <Text style={s.resolveTitle}>Select Final Classification</Text>
               <Text style={s.resolveSub}>
                 Choose the official emergency category based on the actual incident to save and close this record.
               </Text>
 
-              <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+              <ScrollView style={{ maxHeight: Math.round(height * 0.42) }} showsVerticalScrollIndicator={false}>
                 <View style={s.classGrid}>
                   {TYPES.map((item) => {
                     const on = selectedClassification === item.key;
@@ -408,14 +412,6 @@ export default function ReportDetail({
             </View>
           </View>
         </Modal>
-
-        {/* Responder Backup Assistance Chatbot Modal */}
-        <BackupChatbotModal
-          visible={chatbotOpen}
-          report={report}
-          onClose={() => setChatbotOpen(false)}
-          onBackupDispatched={(updated) => onChanged(updated)}
-        />
       </View>
     </Modal>
   );

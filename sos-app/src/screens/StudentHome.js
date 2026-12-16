@@ -33,6 +33,7 @@ import { Avatar, Badge, Btn, Card, Field, Header, TabBar, TOP, TypeIcon } from '
 import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo, timeAgo, typeInfo } from '../theme';
 import { fetchLiveWeather, generateHazardAnalysis, getAiSafetyAdvice } from '../services/weatherAi';
 import { checkCampusGeofence } from '../services/geofence';
+import { useResponsive } from '../responsive';
 import OffCampusModal from '../components/OffCampusModal';
 import TransactionSummary from '../components/TransactionSummary';
 import ReportDetail from '../components/ReportDetail';
@@ -61,6 +62,7 @@ const VOICE_SOS_RECORDING = {
 
 export default function StudentHome() {
   const { user, logout, socket, updateUser } = useAuth();
+  const { isSmallPhone, isCompactHeight, padH, topInset, sosOuterDiameter } = useResponsive();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('sos'); // 'sos' | 'weather' | 'campus' | 'summary'
@@ -168,6 +170,12 @@ export default function StudentHome() {
   const firstName = user?.firstName || user?.name?.trim()?.split(/\s+/)[0] || 'User';
   const geofence = checkCampusGeofence(userCoords);
   const isRecordingSos = Boolean(recorderState?.isRecording);
+
+  // Dynamic concentric SOS circle dimensions (adapts to compact phones & landscape)
+  const ring3Size = sosOuterDiameter;
+  const ring2Size = Math.round(ring3Size * 0.85);
+  const ring1Size = Math.round(ring3Size * 0.71);
+  const mainBtnSize = Math.round(ring3Size * 0.58);
 
   // Pulsing radar wave animation while SOS circle is recording voice
   useEffect(() => {
@@ -378,19 +386,19 @@ export default function StudentHome() {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       {/* Top Header with Student Greeting and Profile Shortcut */}
-      <View style={s.topHeader}>
+      <View style={[s.topHeader, { paddingTop: topInset, paddingHorizontal: padH }]}>
         <TouchableOpacity
           activeOpacity={0.8}
           onPress={() => setProfileOpen(true)}
           style={s.profileHeaderBtn}
         >
           <View style={{ position: 'relative' }}>
-            <Avatar uri={user?.avatar} name={user?.name} size="md" color={C.forest} />
+            <Avatar uri={user?.avatar} name={user?.name} size={isSmallPhone ? 'sm' : 'md'} color={C.forest} />
             <View style={s.onlineDot} />
           </View>
           <View style={{ marginLeft: 10, flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Text style={s.greetingName} numberOfLines={1}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+              <Text style={[s.greetingName, isSmallPhone && { fontSize: 16 }, { flexShrink: 1 }]} numberOfLines={1}>
                 Hello, {firstName}
               </Text>
               <View style={s.studentBadge}>
@@ -418,7 +426,15 @@ export default function StudentHome() {
       <View style={{ flex: 1 }}>
         {tab === 'sos' ? (
           <ScrollView
-            contentContainerStyle={s.sosDashboardScroll}
+            contentContainerStyle={[
+              s.sosDashboardScroll,
+              {
+                paddingHorizontal: padH,
+                width: '100%',
+                maxWidth: 640,
+                alignSelf: 'center',
+              },
+            ]}
             refreshControl={
               <RefreshControl refreshing={false} onRefresh={load} tintColor={C.forest} />
             }
@@ -439,6 +455,11 @@ export default function StudentHome() {
                 <Animated.View
                   style={[
                     s.sosOuterRing3,
+                    {
+                      width: ring3Size,
+                      height: ring3Size,
+                      borderRadius: ring3Size / 2,
+                    },
                     isRecordingSos && {
                       transform: [{ scale: pulseAnim }],
                       backgroundColor: 'rgba(220, 38, 38, 0.14)',
@@ -448,12 +469,22 @@ export default function StudentHome() {
                   <View
                     style={[
                       s.sosOuterRing2,
+                      {
+                        width: ring2Size,
+                        height: ring2Size,
+                        borderRadius: ring2Size / 2,
+                      },
                       isRecordingSos && { backgroundColor: 'rgba(220, 38, 38, 0.22)' },
                     ]}
                   >
                     <View
                       style={[
                         s.sosOuterRing1,
+                        {
+                          width: ring1Size,
+                          height: ring1Size,
+                          borderRadius: ring1Size / 2,
+                        },
                         isRecordingSos && { backgroundColor: 'rgba(220, 38, 38, 0.34)' },
                       ]}
                     >
@@ -463,25 +494,30 @@ export default function StudentHome() {
                         disabled={transcribingSos}
                         style={[
                           s.sosMainBtn,
+                          {
+                            width: mainBtnSize,
+                            height: mainBtnSize,
+                            borderRadius: mainBtnSize / 2,
+                          },
                           isRecordingSos && { borderColor: '#FCA5A5', backgroundColor: '#B91C1C' },
                         ]}
                       >
                         {transcribingSos ? (
                           <>
                             <ActivityIndicator size="large" color="#fff" />
-                            <Text style={s.sosRecTimerText}>PROCESSING</Text>
+                            <Text style={[s.sosRecTimerText, isCompactHeight && { fontSize: 16 }]}>PROCESSING</Text>
                             <Text style={s.sosSubText}>TRANSLATING...</Text>
                           </>
                         ) : isRecordingSos ? (
                           <>
-                            <Ionicons name="mic" size={38} color="#FFF1F2" />
-                            <Text style={s.sosRecTimerText}>{recTimer}</Text>
+                            <Ionicons name="mic" size={isCompactHeight ? 30 : 38} color="#FFF1F2" />
+                            <Text style={[s.sosRecTimerText, isCompactHeight && { fontSize: 19 }]}>{recTimer}</Text>
                             <Text style={s.sosSubText}>TAP TO SEND</Text>
                           </>
                         ) : (
                           <>
-                            <MaterialCommunityIcons name="broadcast" size={36} color="#FFF1F2" />
-                            <Text style={s.sosMainText}>SOS</Text>
+                            <MaterialCommunityIcons name="broadcast" size={isCompactHeight ? 28 : 36} color="#FFF1F2" />
+                            <Text style={[s.sosMainText, isCompactHeight && { fontSize: 32 }]}>SOS</Text>
                             <Text style={s.sosSubText}>TAP &amp; SPEAK</Text>
                           </>
                         )}
@@ -614,10 +650,11 @@ export default function StudentHome() {
 
 // Separate Page: Direct Campus Hotline & Spatial Geofence Status
 function DirectCampusView({ presence, geofence, loading, onRefresh }) {
+  const { padH } = useResponsive();
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: C.bg }}
-      contentContainerStyle={{ padding: 18, paddingBottom: 40 }}
+      contentContainerStyle={{ padding: padH, paddingBottom: 40, width: '100%', maxWidth: 680, alignSelf: 'center' }}
       refreshControl={
         <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.forest} />
       }
@@ -730,6 +767,8 @@ function DirectCampusView({ presence, geofence, loading, onRefresh }) {
 
 // Separate Page: AI Weather Safety & Hazard Forecast Center
 function WeatherAdvisorView({ weather, analysis, loading, onRefresh, onTriggerSos }) {
+  const { padH, width } = useResponsive();
+  const isTwoColSensor = width < 430;
   const [activeAdvice, setActiveAdvice] = useState(null);
   const [selectedTopic, setSelectedTopic] = useState('faint');
 
@@ -763,7 +802,7 @@ function WeatherAdvisorView({ weather, analysis, loading, onRefresh, onTriggerSo
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: C.bg }}
-      contentContainerStyle={{ padding: 18, paddingBottom: 44 }}
+      contentContainerStyle={{ padding: padH, paddingBottom: 44, width: '100%', maxWidth: 680, alignSelf: 'center' }}
       refreshControl={
         <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.forest} />
       }
@@ -804,23 +843,23 @@ function WeatherAdvisorView({ weather, analysis, loading, onRefresh, onTriggerSo
             </View>
 
             {/* Micro Sensor Grid */}
-            <View style={s.sensorGrid}>
-              <View style={s.sensorTile}>
+            <View style={[s.sensorGrid, isTwoColSensor && { flexWrap: 'wrap', rowGap: 12 }]}>
+              <View style={[s.sensorTile, isTwoColSensor && s.sensorTileHalf]}>
                 <Ionicons name="water-outline" size={16} color={C.blue} />
                 <Text style={s.sensorVal}>{weather.humidity}%</Text>
                 <Text style={s.sensorLabel}>Humidity</Text>
               </View>
-              <View style={s.sensorTile}>
+              <View style={[s.sensorTile, isTwoColSensor && s.sensorTileHalf]}>
                 <Ionicons name="speedometer-outline" size={16} color={C.amber} />
                 <Text style={s.sensorVal}>{weather.windSpeed} km/h</Text>
                 <Text style={s.sensorLabel}>Wind Speed</Text>
               </View>
-              <View style={s.sensorTile}>
+              <View style={[s.sensorTile, isTwoColSensor && s.sensorTileHalf]}>
                 <Ionicons name="rainy-outline" size={16} color={C.teal} />
                 <Text style={s.sensorVal}>{weather.precipitation} mm</Text>
                 <Text style={s.sensorLabel}>Precipitation</Text>
               </View>
-              <View style={s.sensorTile}>
+              <View style={[s.sensorTile, isTwoColSensor && s.sensorTileHalf]}>
                 <Ionicons name="time-outline" size={16} color={C.sub} />
                 <Text style={s.sensorVal}>{weather.updatedAt}</Text>
                 <Text style={s.sensorLabel}>Updated</Text>
@@ -1369,6 +1408,7 @@ function ActiveIncidentCard({ report, onCancel, onConfirmLocation }) {
 
 // Clean SOS Report Submission & GPS Verification Modal (after SOS Circle voice recording)
 function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSent }) {
+  const { padH, topInset, isSmallPhone } = useResponsive();
   const [originalText, setOriginalText] = useState('');
   const [translatedText, setTranslatedText] = useState('');
   const [detectedLanguage, setDetectedLanguage] = useState(null);
@@ -1564,7 +1604,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
         style={{ flex: 1, backgroundColor: C.bg }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={s.modalHeader}>
+        <View style={[s.modalHeader, { paddingTop: topInset, paddingHorizontal: padH }]}>
           <TouchableOpacity onPress={onClose} style={s.closeModalBtn}>
             <Ionicons name="close" size={24} color={C.text} />
           </TouchableOpacity>
@@ -1578,8 +1618,11 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
         <ScrollView
           ref={scrollViewRef}
           contentContainerStyle={{
-            padding: 20,
+            padding: padH,
             paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 80, 320) : 40,
+            width: '100%',
+            maxWidth: 640,
+            alignSelf: 'center',
           }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -1722,7 +1765,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
               Confirm if the incident is at your current location, or specify another location on campus.
             </Text>
 
-            <View style={s.siteModeRow}>
+            <View style={[s.siteModeRow, isSmallPhone && { flexDirection: 'column' }]}>
               <TouchableOpacity
                 activeOpacity={0.8}
                 onPress={() => setLocationMode('current')}
@@ -1845,6 +1888,7 @@ const QUICK_CONFIRM_LOCATIONS = [
 
 // Post-SOS Location Confirmation Modal (shown after sending a voice emergency report)
 function LocationConfirmModal({ report, onConfirmed, onClose }) {
+  const { modalMaxWidth, modalMaxHeight, height } = useResponsive();
   const [locInput, setLocInput] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -1882,7 +1926,7 @@ function LocationConfirmModal({ report, onConfirmed, onClose }) {
         style={s.locConfirmOverlay}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={s.locConfirmCard}>
+        <View style={[s.locConfirmCard, { maxWidth: modalMaxWidth, maxHeight: modalMaxHeight, width: '100%', alignSelf: 'center' }]}>
           <View style={s.locConfirmIconBadge}>
             <Ionicons name="checkmark-circle" size={26} color={C.green} />
           </View>
@@ -1891,7 +1935,7 @@ function LocationConfirmModal({ report, onConfirmed, onClose }) {
             Responders received your voice alert. Tap or type your exact location to guide them directly to you.
           </Text>
 
-          <ScrollView style={{ maxHeight: 240 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <ScrollView style={{ maxHeight: Math.round(height * 0.42) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <Text style={s.locConfirmLabel}>QUICK CAMPUS LOCATIONS</Text>
             <View style={s.locChipWrap}>
               {QUICK_CONFIRM_LOCATIONS.map((place) => {
@@ -2689,6 +2733,10 @@ const s = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
   },
+  sensorTileHalf: {
+    flex: 0,
+    width: '50%',
+  },
   sensorVal: {
     fontSize: 13,
     fontWeight: '800',
@@ -2817,6 +2865,8 @@ const s = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
     color: C.text,
+    flexShrink: 1,
+    marginRight: 6,
   },
   prepDetail: {
     fontSize: 12,

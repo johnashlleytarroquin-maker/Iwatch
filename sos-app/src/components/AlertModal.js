@@ -1,13 +1,15 @@
 import React from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Btn, TypeIcon } from '../ui';
 import { C, SHADOWS, reportClassificationInfo } from '../theme';
+import { useResponsive } from '../responsive';
 import { stopEmergencyAlarmSound, stopResponderVibration } from '../services/notifications';
 import { ResponderService } from '../services/responderService';
 
 // Full-screen takeover shown to responders and admins when a new SOS arrives.
 export default function AlertModal({ report, onView, onDismiss }) {
+  const { isCompactHeight, isSmallPhone, modalMaxWidth, padH } = useResponsive();
   if (!report) return null;
   const t = reportClassificationInfo(report);
   const translatedText = report.translatedText || report.note;
@@ -31,26 +33,51 @@ export default function AlertModal({ report, onView, onDismiss }) {
     onDismiss();
   };
 
+  const outerSize = isCompactHeight ? 84 : 110;
+  const innerSize = isCompactHeight ? 64 : 84;
+
   return (
     <Modal visible transparent animationType="fade" onRequestClose={handleDismiss}>
       <View style={s.overlay}>
-        <View style={s.container}>
-          {/* Beacon Header */}
-          <View style={s.beaconPill}>
-            <View style={s.beaconDot} />
-            <Text style={s.beaconText}>CRITICAL EMERGENCY DISPATCH</Text>
-          </View>
-
-          {/* Central Pulsing Icon */}
-          <View style={s.iconRingOuter}>
-            <View style={s.iconRingInner}>
-              <TypeIcon typeKey={report.type} size={48} color="#fff" />
+        <ScrollView
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: 'center',
+            paddingHorizontal: padH,
+            paddingVertical: 28,
+          }}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={[s.container, { maxWidth: modalMaxWidth, width: '100%', alignSelf: 'center' }]}>
+            {/* Beacon Header */}
+            <View style={[s.beaconPill, isCompactHeight && { marginBottom: 14 }]}>
+              <View style={s.beaconDot} />
+              <Text style={s.beaconText}>CRITICAL EMERGENCY DISPATCH</Text>
             </View>
-          </View>
 
-          {/* Emergency Type & Title */}
-          <Text style={s.emergencyTitle}>{t.label.toUpperCase()}</Text>
-          <Text style={s.caseId}>Case #{report.id} • Immediate Action Required</Text>
+            {/* Central Pulsing Icon */}
+            <View
+              style={[
+                s.iconRingOuter,
+                { width: outerSize, height: outerSize, borderRadius: outerSize / 2 },
+                isCompactHeight && { marginBottom: 12 },
+              ]}
+            >
+              <View
+                style={[
+                  s.iconRingInner,
+                  { width: innerSize, height: innerSize, borderRadius: innerSize / 2 },
+                ]}
+              >
+                <TypeIcon typeKey={report.type} size={isCompactHeight ? 36 : 48} color="#fff" />
+              </View>
+            </View>
+
+            {/* Emergency Type & Title */}
+            <Text style={[s.emergencyTitle, isSmallPhone && { fontSize: 21 }]}>
+              {t.label.toUpperCase()}
+            </Text>
+            <Text style={s.caseId}>Case #{report.id} • Immediate Action Required</Text>
 
           {/* Location & Reporter Card */}
           <View style={s.detailsCard}>
@@ -119,7 +146,8 @@ export default function AlertModal({ report, onView, onDismiss }) {
               textStyle={{ color: '#fff' }}
             />
           </View>
-        </View>
+          </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -129,8 +157,6 @@ const s = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: '#7F1D1D',
-    justifyContent: 'center',
-    padding: 20,
   },
   container: {
     alignItems: 'center',

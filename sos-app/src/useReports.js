@@ -4,6 +4,7 @@ import { api } from './api';
 import { useAuth } from './auth';
 import {
   presentEmergencyNotification,
+  presentGcNotification,
   playEmergencyAlarmSound,
   stopEmergencyAlarmSound,
   triggerResponderVibration,
@@ -18,6 +19,7 @@ export function useReports() {
   const [loading, setLoading] = useState(true);
   const [alertReport, setAlertReport] = useState(null);
   const [backupAlert, setBackupAlert] = useState(null);
+  const [gcUnread, setGcUnread] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -82,16 +84,26 @@ export function useReports() {
       }
     };
 
+    const onGcMessage = (msg) => {
+      if (!msg || msg.senderId === user?.id) return;
+      setGcUnread((c) => c + 1);
+      if (user?.role === 'responder') {
+        presentGcNotification(msg, user);
+      }
+    };
+
     socket.on('report:new', onNew);
     socket.on('report:update', onUpdate);
     socket.on('backup:request', onBackupRequest);
     socket.on('backup:accepted', onBackupAccepted);
+    socket.on('gc:message', onGcMessage);
     socket.on('connect', load);
     return () => {
       socket.off('report:new', onNew);
       socket.off('report:update', onUpdate);
       socket.off('backup:request', onBackupRequest);
       socket.off('backup:accepted', onBackupAccepted);
+      socket.off('gc:message', onGcMessage);
       socket.off('connect', load);
     };
   }, [socket, load, user]);
@@ -113,6 +125,8 @@ export function useReports() {
     setBackupAlert(null);
   }, []);
 
+  const clearGcUnread = useCallback(() => setGcUnread(0), []);
+
   return {
     reports,
     loading,
@@ -122,5 +136,7 @@ export function useReports() {
     dismissAlert,
     backupAlert,
     dismissBackupAlert,
+    gcUnread,
+    clearGcUnread,
   };
 }
