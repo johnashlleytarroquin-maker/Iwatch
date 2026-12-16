@@ -234,43 +234,45 @@ async function detectAndTranslateText(text) {
 
   // 1. Gemini Text Translation & Dialect Identification
   if (process.env.GEMINI_API_KEY) {
-    try {
-      const prompt = [
-        'You are an emergency dispatch translator for Surigao del Norte State University (Philippines).',
-        'Identify the language of this emergency report strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
-        'Translate the emergency report accurately into clear, concise English for campus safety responders.',
-        'If the text is already in English, keep translatedText in clear English.',
-        'Return ONLY raw JSON with keys: detectedLanguage, translatedText.',
-        `Report: """${originalText}"""`,
-      ].join('\n');
+    const prompt = [
+      'You are an emergency dispatch translator for Surigao del Norte State University (Philippines).',
+      'Identify the language of this emergency report strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
+      'Translate the emergency report accurately into clear, concise English for campus safety responders.',
+      'If the text is already in English, keep translatedText in clear English.',
+      'Return ONLY raw JSON with keys: detectedLanguage, translatedText.',
+      `Report: """${originalText}"""`,
+    ].join('\n');
 
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-          }),
-        }
-      );
+    for (const modelName of ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest']) {
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+            }),
+          }
+        );
 
-      if (resp.ok) {
-        const data = await resp.json();
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        const parsed = safeJsonParse(raw);
-        if (parsed?.translatedText) {
-          return {
-            detectedLanguage: normalizeLanguageLabel(parsed.detectedLanguage || heuristicLang),
-            originalText,
-            translatedText: String(parsed.translatedText).trim(),
-            provider: 'gemini',
-          };
+        if (resp.ok) {
+          const data = await resp.json();
+          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          const parsed = safeJsonParse(raw);
+          if (parsed?.translatedText) {
+            return {
+              detectedLanguage: normalizeLanguageLabel(parsed.detectedLanguage || heuristicLang),
+              originalText,
+              translatedText: String(parsed.translatedText).trim(),
+              provider: modelName,
+            };
+          }
         }
+      } catch (err) {
+        console.warn(`[voiceAi] ${modelName} text translation fallback:`, err.message);
       }
-    } catch (err) {
-      console.warn('[voiceAi] Gemini text translation fallback:', err.message);
     }
   }
 
@@ -384,7 +386,7 @@ async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallback
       'Return ONLY raw JSON with keys: detectedLanguage, originalText, translatedText.',
     ].join('\n');
 
-    for (const modelName of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+    for (const modelName of ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest']) {
       try {
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
