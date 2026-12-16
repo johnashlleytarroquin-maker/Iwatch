@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import { api } from './api';
 import { useAuth } from './auth';
 import {
@@ -16,6 +17,7 @@ export function useReports() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [alertReport, setAlertReport] = useState(null);
+  const [backupAlert, setBackupAlert] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -51,12 +53,45 @@ export function useReports() {
       setReports((prev) => prev.map((x) => (x.id === r.id ? r : x)));
       setAlertReport((curr) => (curr && curr.id === r.id ? r : curr));
     };
+    const onBackupRequest = (payload) => {
+      const r = payload?.report;
+      const br = payload?.backupRequest;
+      if (!r || !br) return;
+      setReports((prev) => prev.map((x) => (x.id === r.id ? r : x)));
+      if (br.requestedById === user?.id) return; // Don't alert the officer who requested backup
+      setBackupAlert({ report: r, backupRequest: br });
+      if (user?.role === 'responder') {
+        triggerResponderVibration(user);
+        playEmergencyAlarmSound(user);
+      }
+    };
+    const onBackupAccepted = (payload) => {
+      const r = payload?.report;
+      if (r) {
+        setReports((prev) => prev.map((x) => (x.id === r.id ? r : x)));
+      }
+      if (
+        payload?.responderId &&
+        payload.responderId !== user?.id &&
+        (!payload.requestedById || payload.requestedById === user?.id)
+      ) {
+        Alert.alert(
+          'Backup Confirmed',
+          `${payload.responderName || 'Another responder'} accepted the backup request and is responding to Case #${r?.id || ''}.`
+        );
+      }
+    };
+
     socket.on('report:new', onNew);
     socket.on('report:update', onUpdate);
+    socket.on('backup:request', onBackupRequest);
+    socket.on('backup:accepted', onBackupAccepted);
     socket.on('connect', load);
     return () => {
       socket.off('report:new', onNew);
       socket.off('report:update', onUpdate);
+      socket.off('backup:request', onBackupRequest);
+      socket.off('backup:accepted', onBackupAccepted);
       socket.off('connect', load);
     };
   }, [socket, load, user]);
@@ -72,5 +107,20 @@ export function useReports() {
     setAlertReport(null);
   }, []);
 
-  return { reports, loading, reload: load, patch, alertReport, dismissAlert };
+  const dismissBackupAlert = useCallback(() => {
+    stopEmergencyAlarmSound();
+    stopResponderVibration();
+    setBackupAlert(null);
+  }, []);
+
+  return {
+    reports,
+    loading,
+    reload: load,
+    patch,
+    alertReport,
+    dismissAlert,
+    backupAlert,
+    dismissBackupAlert,
+  };
 }

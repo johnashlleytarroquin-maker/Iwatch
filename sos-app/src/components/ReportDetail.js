@@ -11,8 +11,10 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api';
+import { useAuth } from '../auth';
 import { Avatar, Badge, Btn, Card, Header, TypeIcon } from '../ui';
 import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo } from '../theme';
+import BackupChatbotModal from './BackupChatbotModal';
 
 const ORDER = ['open', 'acknowledged', 'on_the_way'];
 
@@ -23,13 +25,17 @@ export default function ReportDetail({
   readOnly = false,
   showStudent = true,
 }) {
+  const { user } = useAuth();
   const [busy, setBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [chatbotOpen, setChatbotOpen] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
   const [selectedClassification, setSelectedClassification] = useState(null);
 
   useEffect(() => {
     if (!report) return;
     setResolveModalOpen(false);
+    setChatbotOpen(false);
     setSelectedClassification(report.classifiedByResponder ? report.type : null);
   }, [report?.id, report?.status]);
 
@@ -72,6 +78,25 @@ export default function ReportDetail({
       type: selectedClassification,
     });
   };
+
+  const respondAsBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const { report: updated } = await api.post(`/api/reports/${report.id}/backup-respond`, {});
+      onChanged(updated);
+      Alert.alert('Backup Confirmed', 'You are now registered as a responding backup officer.');
+    } catch (e) {
+      Alert.alert('Could Not Join Backup', e.message);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const backupRequests = Array.isArray(report.backupRequests) ? report.backupRequests : [];
+  const backupResponders = Array.isArray(report.backupResponders) ? report.backupResponders : [];
+  const latestBackup = backupRequests[backupRequests.length - 1] || null;
+  const alreadyBackup = backupResponders.some((b) => b.id === user?.id);
+  const isBackupRequester = latestBackup?.requestedById === user?.id;
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
@@ -231,6 +256,54 @@ export default function ReportDetail({
             </>
           ) : null}
 
+          {/* Backup Assistance Status */}
+          {(backupRequests.length > 0 || backupResponders.length > 0) ? (
+            <>
+              <Text style={s.sectionHeader}>BACKUP ASSISTANCE</Text>
+              <Card style={[s.card, { borderColor: '#FCA5A5', borderWidth: 1 }]}>
+                {latestBackup ? (
+                  <View style={{ marginBottom: backupResponders.length > 0 ? 10 : 0 }}>
+                    <Text style={s.backupAlertTitle}>
+                      {latestBackup.urgency} • {latestBackup.supportType} Requested
+                    </Text>
+                    <Text style={s.backupAlertMeta}>
+                      Requested by {latestBackup.requestedByName} • {latestBackup.location}
+                    </Text>
+                    {latestBackup.message ? (
+                      <Text style={s.backupAlertMsg}>&ldquo;{latestBackup.message}&rdquo;</Text>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {backupResponders.length > 0 ? (
+                  <View style={s.backupTeamWrap}>
+                    <Text style={s.locTitle}>RESPONDING BACKUP TEAM ({backupResponders.length})</Text>
+                    {backupResponders.map((b) => (
+                      <View key={b.id} style={s.backupMemberRow}>
+                        <Ionicons name="checkmark-circle" size={15} color={C.green} style={{ marginRight: 6 }} />
+                        <Text style={s.backupMemberText}>{b.name} (En Route / Assisting)</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <Text style={s.noGpsText}>Waiting for additional responders to accept...</Text>
+                )}
+
+                {!readOnly && active && !alreadyBackup && !isBackupRequester ? (
+                  <Btn
+                    title="RESPOND AS BACKUP"
+                    onPress={respondAsBackup}
+                    color={C.blue}
+                    loading={backupBusy}
+                    small
+                    icon={<Ionicons name="people" size={15} color="#fff" />}
+                    style={{ marginTop: 10 }}
+                  />
+                ) : null}
+              </Card>
+            </>
+          ) : null}
+
           {/* Action Deck for Active Incidents */}
           {!readOnly && active && (
             <View style={s.actionDeck}>
@@ -255,6 +328,14 @@ export default function ReportDetail({
                   style={{ marginBottom: 10 }}
                 />
               )}
+              <Btn
+                title="BACKUP CHATBOT / REQUEST ASSISTANCE"
+                onPress={() => setChatbotOpen(true)}
+                outline
+                color={C.red}
+                icon={<Ionicons name="chatbubbles-outline" size={18} color={C.red} />}
+                style={{ marginBottom: 10, backgroundColor: '#FEF2F2' }}
+              />
               <Btn
                 title="MARK INCIDENT AS RESOLVED"
                 onPress={confirmResolve}
@@ -327,6 +408,14 @@ export default function ReportDetail({
             </View>
           </View>
         </Modal>
+
+        {/* Responder Backup Assistance Chatbot Modal */}
+        <BackupChatbotModal
+          visible={chatbotOpen}
+          report={report}
+          onClose={() => setChatbotOpen(false)}
+          onBackupDispatched={(updated) => onChanged(updated)}
+        />
       </View>
     </Modal>
   );
@@ -503,6 +592,39 @@ const s = StyleSheet.create({
   classOptionLabel: {
     flex: 1,
     fontSize: 14,
+    fontWeight: '700',
+    color: C.text,
+  },
+  backupAlertTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: '#B91C1C',
+  },
+  backupAlertMeta: {
+    fontSize: 12,
+    color: C.sub,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  backupAlertMsg: {
+    fontSize: 13,
+    color: C.text,
+    fontStyle: 'italic',
+    marginTop: 5,
+  },
+  backupTeamWrap: {
+    marginTop: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: C.borderLight,
+  },
+  backupMemberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  backupMemberText: {
+    fontSize: 13,
     fontWeight: '700',
     color: C.text,
   },

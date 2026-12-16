@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Server } = require('socket.io');
 const { detectAndTranslateText, processVoiceAudio } = require('./voiceAi');
+const { askBackupChatbot } = require('./backupBot');
 const {
   supabase,
   JWT_SECRET,
@@ -509,6 +510,168 @@ app.get('/api/reports/:id', auth, wrap(async (req, res) => {
   if (req.user.role === 'student' && report.studentId !== req.user.id) return res.status(403).json({ error: 'Not your report' });
   const timeline = await getTimeline(report.id);
   res.json({ report, timeline });
+}));
+
+// ---------- Responder Backup Chatbot & Backup Assistance ----------
+async function getOtherRespondersSummary(currentUserId) {
+  const allResponders = await getUsers({ role: 'responder', status: 'approved' }).catch(() => []);
+  const otherResponders = allResponders.filter((u) => u.id !== currentUserId);
+  const presence = getPresenceSummary();
+  const onlineOthers = (presence.onlineResponders || []).filter((r) => r.id !== currentUserId);
+  return {
+    totalOtherResponders: otherResponders.length,
+    onlineCount: onlineOthers.length,
+    onlineNames: onlineOthers.map((r) => r.name),
+  };
+}
+
+// Responder communicates with Backup Chatbot to evaluate / prepare backup request
+app.post('/api/reports/:id/backup-chat', auth, role('responder', 'admin'), wrap(async (req, res) => {
+  const report = await getReport(Number(req.params.id));
+  if (!report) return res.status(404).json({ error: 'Report not found' });
+
+  const { message, history } = req.body || {};
+  const availableResponders = await getOtherRespondersSummary(req.user.id);
+  const bot = await askBackupChatbot({
+    message,
+    history: Array.isArray(history) ? history : [],
+    report,
+    responderName: req.user.name,
+    availableCount: availableResponders.totalOtherResponders,
+    onlineNames: availableResponders.onlineNames,
+  });
+
+  res.json({
+    ...bot,
+    availableResponders,
+  });
+}));
+
+// Assigned / first responder dispatches backup request to all other available responders
+app.post('/api/reports/:id/backup-request', auth, role('responder', 'admin'), wrap(async (req, res) => {
+  const current = await getReport(Number(req.params.id));
+  if (!current) return res.status(404).json({ error: 'Report not found' });
+  if (!ACTIVE.includes(current.status)) {
+    return res.status(409).json({ error: `Cannot request backup on a ${current.status} incident` });
+  }
+
+  const supportType = String(req.body?.supportType || 'General Backup').trim().slice(0, 60);
+  const urgency = String(req.body?.urgency || 'HIGH').toUpperCase() === 'CRITICAL' ? 'CRITICAL' : 'HIGH';
+  const loc = String(
+    req.body?.location || current.confirmedLocation || current.locationText || 'Reported Emergency Location'
+  )
+    .trim()
+    .slice(0, 200);
+  const message = String(
+    req.body?.message || `Backup assistance requested by ${req.user.name} at ${loc}`
+  )
+    .trim()
+    .slice(0, 250);
+
+  const backupReq = {
+    id: Date.now(),
+    requestedById: req.user.id,
+    requestedByName: req.user.name,
+    supportType,
+    urgency,
+    location: loc,
+    message,
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+  };
+
+  const metaMap = await getReportMetaMap([current.id]);
+  const prevMeta = metaMap.get(current.id) || {};
+  const prevRequests = Array.isArray(prevMeta.backupRequests) ? prevMeta.backupRequests : [];
+
+  await saveReportMeta(req.user.id, current.id, {
+    ...prevMeta,
+    backupRequests: [...prevRequests, backupReq],
+  });
+
+  const report = await getReport(current.id);
+  await audit(req.user.id, 'backup_requested', 'report', current.id, `${supportType} (${urgency}) at ${loc}`);
+
+  io.to('staff').emit('report:update', report);
+  io.to('staff').emit('backup:request', { report, backupRequest: backupReq });
+
+  // Notify all OTHER approved responders via urgent Expo push
+  let notifiedCount = 0;
+  try {
+    const responders = await getApprovedRespondersWithPushToken();
+    const targets = (responders || []).filter((r) => r.id !== req.user.id && r.push_token);
+    notifiedCount = targets.length;
+    if (targets.length > 0) {
+      const pushMsgs = targets.map((r) => ({
+        to: r.push_token,
+        title: `BACKUP REQUEST (${urgency}): ${supportType}`,
+        body: `${req.user.name} needs assistance at ${loc}. "${message}"`,
+        sound: 'emergency_alarm.mp3',
+        priority: 'high',
+        channelId: 'emergency-alerts',
+        data: { reportId: report.id, type: 'backup_request', backupRequestId: backupReq.id },
+      }));
+      fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(pushMsgs),
+      }).catch(() => {});
+    }
+  } catch {}
+
+  const available = await getOtherRespondersSummary(req.user.id);
+  res.status(201).json({
+    report,
+    backupRequest: backupReq,
+    notifiedResponders: Math.max(notifiedCount, available.onlineCount, available.totalOtherResponders),
+  });
+}));
+
+// Another available responder accepts the backup request and responds to the location
+app.post('/api/reports/:id/backup-respond', auth, role('responder', 'admin'), wrap(async (req, res) => {
+  const current = await getReport(Number(req.params.id));
+  if (!current) return res.status(404).json({ error: 'Report not found' });
+  if (!ACTIVE.includes(current.status)) {
+    return res.status(409).json({ error: `Incident is already ${current.status}` });
+  }
+
+  const metaMap = await getReportMetaMap([current.id]);
+  const prevMeta = metaMap.get(current.id) || {};
+  const prevBackupResponders = Array.isArray(prevMeta.backupResponders) ? prevMeta.backupResponders : [];
+  const prevRequests = Array.isArray(prevMeta.backupRequests) ? prevMeta.backupRequests : [];
+
+  const alreadyAdded = prevBackupResponders.some((b) => b.id === req.user.id);
+  const nextBackupResponders = alreadyAdded
+    ? prevBackupResponders
+    : [
+        ...prevBackupResponders,
+        { id: req.user.id, name: req.user.name, respondedAt: new Date().toISOString() },
+      ];
+
+  const nextRequests = prevRequests.map((br) => ({
+    ...br,
+    status: 'responding',
+  }));
+
+  await saveReportMeta(req.user.id, current.id, {
+    ...prevMeta,
+    backupResponders: nextBackupResponders,
+    backupRequests: nextRequests,
+  });
+
+  const report = await getReport(current.id);
+  await audit(req.user.id, 'backup_accepted', 'report', current.id, `${req.user.name} responding as backup`);
+
+  const latestReq = nextRequests[nextRequests.length - 1] || null;
+  io.to('staff').emit('report:update', report);
+  io.to('staff').emit('backup:accepted', {
+    report,
+    responderId: req.user.id,
+    responderName: req.user.name,
+    requestedById: latestReq?.requestedById || report.responderId || null,
+  });
+
+  res.json({ report });
 }));
 
 // Responder updates progress & selects official Emergency Classification upon resolution

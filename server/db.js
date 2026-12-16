@@ -188,6 +188,8 @@ function formatSupabaseReport(r, meta = {}) {
     detectedLanguage: meta.detectedLanguage || null,
     confirmedLocation: meta.confirmedLocation || null,
     locationMode: meta.locationMode || null,
+    backupRequests: Array.isArray(meta.backupRequests) ? meta.backupRequests : [],
+    backupResponders: Array.isArray(meta.backupResponders) ? meta.backupResponders : [],
     isVoiceReport: Boolean(meta.isVoiceReport),
     classifiedByResponder,
     studentId: r.student_id,

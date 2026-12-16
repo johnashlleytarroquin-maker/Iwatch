@@ -19,6 +19,7 @@ import { Avatar, Badge, Btn, Card, Field, Header, TabBar, TOP } from '../ui';
 import { ACTIVE, C, SHADOWS, fmtTime } from '../theme';
 import { api, getToken } from '../api';
 import AlertModal from '../components/AlertModal';
+import BackupChatbotModal from '../components/BackupChatbotModal';
 import ReportDetail from '../components/ReportDetail';
 import ReportList, { sortActive } from '../components/ReportList';
 import TransactionSummary from '../components/TransactionSummary';
@@ -27,9 +28,20 @@ import { ResponderService } from '../services/responderService';
 
 export default function ResponderHome() {
   const { user, logout, socket, updateUser } = useAuth();
-  const { reports, loading, reload, patch, alertReport, dismissAlert } = useReports();
+  const {
+    reports,
+    loading,
+    reload,
+    patch,
+    alertReport,
+    dismissAlert,
+    backupAlert,
+    dismissBackupAlert,
+  } = useReports();
   const [tab, setTab] = useState('live');
   const [selectedId, setSelectedId] = useState(null);
+  const [chatbotReportId, setChatbotReportId] = useState(null);
+  const [backupAccepting, setBackupAccepting] = useState(false);
   const [presence, setPresence] = useState({ activeResponders: 1, activeUsers: 1 });
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -75,7 +87,28 @@ export default function ResponderHome() {
   const active = sortActive(reports.filter((r) => ACTIVE.includes(r.status)));
   const history = reports.filter((r) => !ACTIVE.includes(r.status));
   const selected = reports.find((r) => r.id === selectedId) || null;
+  const chatbotReport = reports.find((r) => r.id === chatbotReportId) || null;
+  const primaryActive = active.find((r) => r.responderId === user?.id) || active[0] || null;
   const waiting = active.filter((r) => r.status === 'open').length;
+
+  const acceptIncomingBackup = async () => {
+    if (!backupAlert?.report?.id || backupAccepting) return;
+    setBackupAccepting(true);
+    try {
+      const { report: updated } = await api.post(
+        `/api/reports/${backupAlert.report.id}/backup-respond`,
+        {}
+      );
+      patch(updated);
+      dismissBackupAlert();
+      setSelectedId(updated.id);
+      setTab('live');
+    } catch (e) {
+      Alert.alert('Could Not Accept Backup', e.message);
+    } finally {
+      setBackupAccepting(false);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
@@ -162,27 +195,49 @@ export default function ResponderHome() {
 
       <View style={{ flex: 1 }}>
         {tab === 'live' ? (
-          <ReportList
-            data={active}
-            loading={loading}
-            onRefresh={reload}
-            onPress={(r) => setSelectedId(r.id)}
-            empty={
-              <View style={s.allClearBox}>
-                <View style={s.allClearIconCircle}>
-                  <Ionicons name="shield-checkmark" size={42} color={C.forest} />
+          <>
+            {primaryActive ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => setChatbotReportId(primaryActive.id)}
+                style={s.backupBotBar}
+              >
+                <View style={s.backupBotIcon}>
+                  <Ionicons name="chatbubbles" size={18} color="#fff" />
                 </View>
-                <Text style={s.allClearTitle}>Campus Perimeter All Clear</Text>
-                <Text style={s.allClearSub}>
-                  No active emergencies reported. You are actively on duty to receive incoming SOS alerts.
-                </Text>
-                <View style={s.liveMonitorPill}>
-                  <View style={s.pulseDotGreen} />
-                  <Text style={s.liveMonitorText}>24/7 BACKGROUND MONITORING ACTIVE</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.backupBotTitle}>Backup Assistance Chatbot</Text>
+                  <Text style={s.backupBotSub} numberOfLines={1}>
+                    Tap to request backup responders for Case #{primaryActive.id}
+                  </Text>
                 </View>
-              </View>
-            }
-          />
+                <View style={s.backupBotBadge}>
+                  <Text style={s.backupBotBadgeText}>OPEN BOT</Text>
+                </View>
+              </TouchableOpacity>
+            ) : null}
+            <ReportList
+              data={active}
+              loading={loading}
+              onRefresh={reload}
+              onPress={(r) => setSelectedId(r.id)}
+              empty={
+                <View style={s.allClearBox}>
+                  <View style={s.allClearIconCircle}>
+                    <Ionicons name="shield-checkmark" size={42} color={C.forest} />
+                  </View>
+                  <Text style={s.allClearTitle}>Campus Perimeter All Clear</Text>
+                  <Text style={s.allClearSub}>
+                    No active emergencies reported. You are actively on duty to receive incoming SOS alerts.
+                  </Text>
+                  <View style={s.liveMonitorPill}>
+                    <View style={s.pulseDotGreen} />
+                    <Text style={s.liveMonitorText}>24/7 BACKGROUND MONITORING ACTIVE</Text>
+                  </View>
+                </View>
+              }
+            />
+          </>
         ) : tab === 'history' ? (
           <ReportList
             data={history}
@@ -215,6 +270,12 @@ export default function ResponderHome() {
       />
 
       <ReportDetail report={selected} onClose={() => setSelectedId(null)} onChanged={patch} />
+      <BackupChatbotModal
+        visible={Boolean(chatbotReport)}
+        report={chatbotReport}
+        onClose={() => setChatbotReportId(null)}
+        onBackupDispatched={(updated) => patch(updated)}
+      />
       <AlertModal
         report={alertReport}
         onDismiss={dismissAlert}
@@ -224,6 +285,69 @@ export default function ResponderHome() {
           dismissAlert();
         }}
       />
+
+      {/* Incoming Backup Request Alert Modal for Available Responders */}
+      <Modal
+        visible={Boolean(backupAlert)}
+        transparent
+        animationType="fade"
+        onRequestClose={dismissBackupAlert}
+      >
+        <View style={s.backupOverlay}>
+          <View style={s.backupModalCard}>
+            <View style={s.backupBeaconPill}>
+              <Ionicons name="megaphone" size={14} color="#fff" style={{ marginRight: 6 }} />
+              <Text style={s.backupBeaconText}>
+                BACKUP ASSISTANCE NEEDED ({backupAlert?.backupRequest?.urgency || 'HIGH'})
+              </Text>
+            </View>
+
+            <Text style={s.backupModalTitle}>
+              {backupAlert?.backupRequest?.supportType || 'General Backup'} Requested
+            </Text>
+            <Text style={s.backupModalSub}>
+              Case #{backupAlert?.report?.id} • Requested by{' '}
+              {backupAlert?.backupRequest?.requestedByName || 'First Responder'}
+            </Text>
+
+            <View style={s.backupDetailBox}>
+              <Text style={s.backupDetailLabel}>EMERGENCY LOCATION</Text>
+              <Text style={s.backupDetailVal}>
+                {backupAlert?.backupRequest?.location ||
+                  backupAlert?.report?.confirmedLocation ||
+                  backupAlert?.report?.locationText ||
+                  'Reported Emergency Location'}
+              </Text>
+
+              {backupAlert?.backupRequest?.message ? (
+                <>
+                  <Text style={[s.backupDetailLabel, { marginTop: 10 }]}>RESPONDER MESSAGE</Text>
+                  <Text style={s.backupDetailMsg}>
+                    &ldquo;{backupAlert.backupRequest.message}&rdquo;
+                  </Text>
+                </>
+              ) : null}
+            </View>
+
+            <Btn
+              title="ACCEPT & PROVIDE BACKUP"
+              onPress={acceptIncomingBackup}
+              color="#fff"
+              textStyle={{ color: C.redDark, fontWeight: '900' }}
+              loading={backupAccepting}
+              icon={<Ionicons name="shield-checkmark" size={18} color={C.redDark} />}
+              style={{ marginBottom: 10 }}
+            />
+            <Btn
+              title="Dismiss"
+              onPress={dismissBackupAlert}
+              color="#fff"
+              outline
+              textStyle={{ color: '#fff' }}
+            />
+          </View>
+        </View>
+      </Modal>
 
       {/* Responder Profile Dashboard Modal */}
       <ResponderProfileModal
@@ -811,5 +935,117 @@ const s = StyleSheet.create({
     fontWeight: '700',
     color: C.text,
     marginTop: 2,
+  },
+  backupBotBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 4,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: C.forestBorder,
+    ...SHADOWS.sm,
+  },
+  backupBotIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: C.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  backupBotTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: C.text,
+  },
+  backupBotSub: {
+    fontSize: 11.5,
+    color: C.sub,
+    marginTop: 1,
+  },
+  backupBotBadge: {
+    backgroundColor: C.forestBg,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    marginLeft: 8,
+  },
+  backupBotBadgeText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: C.forest,
+  },
+  backupOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(127, 29, 29, 0.94)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  backupModalCard: {
+    backgroundColor: '#991B1B',
+    borderRadius: 22,
+    padding: 22,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.22)',
+  },
+  backupBeaconPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    marginBottom: 14,
+  },
+  backupBeaconText: {
+    color: '#FEE2E2',
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  backupModalTitle: {
+    color: '#fff',
+    fontSize: 22,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  backupModalSub: {
+    color: '#FECACA',
+    fontSize: 12.5,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  backupDetailBox: {
+    backgroundColor: 'rgba(0,0,0,0.22)',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 18,
+  },
+  backupDetailLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FCA5A5',
+    letterSpacing: 0.6,
+  },
+  backupDetailVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#fff',
+    marginTop: 3,
+  },
+  backupDetailMsg: {
+    fontSize: 13.5,
+    color: '#FEE2E2',
+    fontStyle: 'italic',
+    marginTop: 3,
+    lineHeight: 19,
   },
 });
