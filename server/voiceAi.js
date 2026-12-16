@@ -374,67 +374,69 @@ async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallback
 
   // 1. Gemini Native Multimodal Audio Transcription + Dialect Detection + Translation
   if (cleanBase64 && process.env.GEMINI_API_KEY) {
-    try {
-      const prompt = [
-        'Listen carefully to this campus emergency voice recording from Surigao del Norte, Philippines.',
-        'The speaker may be speaking in Surigaonon, Cebuano, Filipino (Tagalog), or English.',
-        'Tasks:',
-        '1. Transcribe the spoken audio verbatim in originalText using the original spoken language/dialect.',
-        '2. Identify the spoken language strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
-        '3. Translate originalText into clear, concise English in translatedText for emergency responders (if already English, keep clear English).',
-        'Return ONLY raw JSON with keys: detectedLanguage, originalText, translatedText.',
-      ].join('\n');
+    const prompt = [
+      'Listen carefully to this campus emergency voice recording from Surigao del Norte, Philippines.',
+      'The speaker may be speaking in Surigaonon, Cebuano, Filipino (Tagalog), or English.',
+      'Tasks:',
+      '1. Transcribe the spoken audio verbatim in originalText using the original spoken language/dialect.',
+      '2. Identify the spoken language strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
+      '3. Translate originalText into clear, concise English in translatedText for emergency responders (if already English, keep clear English).',
+      'Return ONLY raw JSON with keys: detectedLanguage, originalText, translatedText.',
+    ].join('\n');
 
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  {
-                    inlineData: {
-                      mimeType: mimeType || 'audio/mp4',
-                      data: cleanBase64,
+    for (const modelName of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: prompt },
+                    {
+                      inlineData: {
+                        mimeType: mimeType || 'audio/mp4',
+                        data: cleanBase64,
+                      },
                     },
-                  },
-                ],
-              },
-            ],
-            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-          }),
-        }
-      );
+                  ],
+                },
+              ],
+              generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+            }),
+          }
+        );
 
-      if (resp.ok) {
-        const data = await resp.json();
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        const parsed = safeJsonParse(raw);
-        if (parsed?.originalText) {
-          const originalText = String(parsed.originalText).trim();
-          const detectedLanguage = normalizeLanguageLabel(
-            parsed.detectedLanguage || detectEmergencyLanguage(originalText)
-          );
-          const translatedText = parsed.translatedText
-            ? String(parsed.translatedText).trim()
-            : (await detectAndTranslateText(originalText)).translatedText;
-          return {
-            sttConfigured: true,
-            detectedLanguage,
-            originalText,
-            translatedText,
-            provider: 'gemini-audio',
-          };
+        if (resp.ok) {
+          const data = await resp.json();
+          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          const parsed = safeJsonParse(raw);
+          if (parsed?.originalText) {
+            const originalText = String(parsed.originalText).trim();
+            const detectedLanguage = normalizeLanguageLabel(
+              parsed.detectedLanguage || detectEmergencyLanguage(originalText)
+            );
+            const translatedText = parsed.translatedText
+              ? String(parsed.translatedText).trim()
+              : (await detectAndTranslateText(originalText)).translatedText;
+            return {
+              sttConfigured: true,
+              detectedLanguage,
+              originalText,
+              translatedText,
+              provider: modelName,
+            };
+          }
+        } else {
+          const errBody = await resp.text().catch(() => '');
+          console.warn(`[voiceAi] ${modelName} audio HTTP error:`, resp.status, errBody.slice(0, 200));
         }
-      } else {
-        const errBody = await resp.text().catch(() => '');
-        console.warn('[voiceAi] Gemini audio HTTP error:', resp.status, errBody.slice(0, 200));
+      } catch (err) {
+        console.warn(`[voiceAi] ${modelName} audio error:`, err.message);
       }
-    } catch (err) {
-      console.warn('[voiceAi] Gemini audio error:', err.message);
     }
   }
 
