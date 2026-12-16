@@ -399,6 +399,8 @@ app.post('/api/reports', auth, role('student'), wrap(async (req, res) => {
   const {
     type,
     locationText,
+    confirmedLocation,
+    locationMode,
     lat,
     lng,
     note,
@@ -411,7 +413,8 @@ app.post('/api/reports', auth, role('student'), wrap(async (req, res) => {
 
   // Students do not finalize emergency classification; default to 'other' until responder classifies on resolve
   const initialType = REPORT_TYPES.includes(type) ? type : 'other';
-  const loc = String(locationText || '').trim().slice(0, 200);
+  const loc = String(confirmedLocation || locationText || '').trim().slice(0, 200);
+  const normalizedMode = locationMode === 'different' ? 'different' : 'current';
   const hasGps = typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng);
   if (!loc && !hasGps) return res.status(400).json({ error: 'Please provide the specific emergency location.' });
 
@@ -435,7 +438,12 @@ app.post('/api/reports', auth, role('student'), wrap(async (req, res) => {
       : ` [SNSU Campus: within ${distanceMeters}m]`
     : '';
 
-  const finalLocation = loc ? `${loc}${geofenceTag}` : (geofenceTag.trim() || 'GPS Coordinates');
+  const finalLocation =
+    normalizedMode === 'different' && loc
+      ? `${loc} (Emergency away from caller GPS)`
+      : loc
+        ? `${loc}${geofenceTag}`
+        : geofenceTag.trim() || 'Verified Current GPS Location';
 
   // Preserve original transcription and ensure automatic translation is saved
   let finalOriginal = String(originalText || note || '').trim().slice(0, 800);
@@ -463,6 +471,8 @@ app.post('/api/reports', auth, role('student'), wrap(async (req, res) => {
     originalText: finalOriginal || null,
     translatedText: finalTranslated || null,
     detectedLanguage: finalLang || null,
+    confirmedLocation: loc || (normalizedMode === 'current' ? 'Current GPS Location' : null),
+    locationMode: normalizedMode,
     isVoiceReport: Boolean(isVoiceReport),
     classifiedByResponder: false,
   });

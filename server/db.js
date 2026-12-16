@@ -187,6 +187,7 @@ function formatSupabaseReport(r, meta = {}) {
     translatedText: meta.translatedText || null,
     detectedLanguage: meta.detectedLanguage || null,
     confirmedLocation: meta.confirmedLocation || null,
+    locationMode: meta.locationMode || null,
     isVoiceReport: Boolean(meta.isVoiceReport),
     classifiedByResponder,
     studentId: r.student_id,

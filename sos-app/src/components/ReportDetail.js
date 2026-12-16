@@ -121,7 +121,11 @@ export default function ReportDetail({
                       <Ionicons name="location" size={20} color={C.red} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.locTitle}>STUDENT CONFIRMED LOCATION</Text>
+                      <Text style={s.locTitle}>
+                        {report.locationMode === 'different'
+                          ? 'EMERGENCY SITE (DIFFERENT FROM CALLER GPS)'
+                          : 'CONFIRMED EMERGENCY LOCATION'}
+                      </Text>
                       <Text style={s.locText}>{confirmedLoc}</Text>
                     </View>
                   </View>

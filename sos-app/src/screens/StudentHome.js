@@ -1379,6 +1379,8 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
 
   const [coords, setCoords] = useState(initialCoords || null);
   const [gps, setGps] = useState(initialCoords ? 'ok' : 'idle'); // idle | loading | ok | denied | failed
+  const [locationMode, setLocationMode] = useState('current'); // 'current' | 'different'
+  const [emergencyLocation, setEmergencyLocation] = useState('');
   const [sending, setSending] = useState(false);
   const [offCampusModalOpen, setOffCampusModalOpen] = useState(false);
 
@@ -1437,6 +1439,8 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
       setTranslating(false);
       setCoords(initialCoords || null);
       setGps(initialCoords ? 'ok' : 'loading');
+      setLocationMode('current');
+      setEmergencyLocation('');
       setOffCampusModalOpen(false);
       getGps();
     }
@@ -1478,7 +1482,16 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
   const geofence = checkCampusGeofence(coords);
 
   const send = async (forceOffCampus = false) => {
-    if (coords && !geofence.isInsideCampus && !forceOffCampus) {
+    const cleanEmergencyLoc = emergencyLocation.trim();
+    if (locationMode === 'different' && !cleanEmergencyLoc) {
+      Alert.alert(
+        'Specify Emergency Location',
+        'Please tap or type where the emergency is happening so responders go to the right place.'
+      );
+      return;
+    }
+
+    if (locationMode === 'current' && coords && !geofence.isInsideCampus && !forceOffCampus) {
       setOffCampusModalOpen(true);
       return;
     }
@@ -1500,7 +1513,9 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
       const finalLat = coords?.lat;
       const finalLng = coords?.lng;
       const { report } = await api.post('/api/reports', {
-        locationText: '',
+        locationText: cleanEmergencyLoc,
+        confirmedLocation: cleanEmergencyLoc || (locationMode === 'current' ? 'Current GPS Location' : ''),
+        locationMode,
         lat: finalLat,
         lng: finalLng,
         note: (finalTranslated || finalOriginal).trim(),
@@ -1508,7 +1523,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
         translatedText: finalTranslated || finalOriginal,
         detectedLanguage: finalLang,
         isVoiceReport,
-        isOffCampus: !geofence.isInsideCampus,
+        isOffCampus: locationMode === 'current' ? !geofence.isInsideCampus : false,
         distanceToCampus: geofence.distanceMeters,
       });
       setOffCampusModalOpen(false);
@@ -1524,7 +1539,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
   const canSend =
     !sending &&
     !translating &&
-    (Boolean(coords) || Boolean(originalText.trim()) || Boolean(translatedText.trim()));
+    (locationMode === 'different' ? Boolean(emergencyLocation.trim()) : Boolean(coords) || Boolean(emergencyLocation.trim()) || Boolean(originalText.trim()) || Boolean(translatedText.trim()));
 
   const gpsBadge = {
     loading: { text: 'Locking GPS coordinates...', color: C.amber, icon: 'navigate-circle-outline' },
@@ -1660,8 +1675,8 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
             )}
           </View>
 
-          {/* Automatic GPS Location Lock (No manual room/building field required) */}
-          <Text style={[s.inputStepTitle, { marginTop: 14 }]}>GPS LOCATION LOCK</Text>
+          {/* Current Location Verification & Emergency Site Confirmation */}
+          <Text style={[s.inputStepTitle, { marginTop: 14 }]}>VERIFY CURRENT LOCATION</Text>
           <View style={s.gpsBox}>
             <Ionicons name={gpsBadge.icon} size={20} color={gpsBadge.color} style={{ marginRight: 8 }} />
             <Text style={[s.gpsStatusText, { color: gpsBadge.color }]}>{gpsBadge.text}</Text>
@@ -1695,11 +1710,91 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
                 ]}
               >
                 {geofence.isInsideCampus
-                  ? `SNSU Main Campus Boundary Verified (Within ${CAMPUS_CONFIG.radiusMeters}m)`
-                  : `You are outside the campus (~${geofence.distanceFormatted} away • 911 Ready)`}
+                  ? `Current Location Verified: SNSU Campus (Within ${CAMPUS_CONFIG.radiusMeters}m)`
+                  : `Current Location: Outside campus (~${geofence.distanceFormatted} away • 911 Ready)`}
               </Text>
             </View>
           ) : null}
+
+          <View style={s.emergencySiteCard}>
+            <Text style={s.emergencySiteQuestion}>WHERE IS THE EMERGENCY HAPPENING?</Text>
+            <Text style={s.emergencySiteHint}>
+              Confirm if the incident is at your current location, or specify another location on campus.
+            </Text>
+
+            <View style={s.siteModeRow}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setLocationMode('current')}
+                style={[s.siteModeBtn, locationMode === 'current' && s.siteModeBtnActive]}
+              >
+                <Ionicons
+                  name={locationMode === 'current' ? 'checkmark-circle' : 'locate-outline'}
+                  size={16}
+                  color={locationMode === 'current' ? '#fff' : C.forest}
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={[s.siteModeText, locationMode === 'current' && s.siteModeTextActive]}>
+                  My Current Location
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setLocationMode('different')}
+                style={[s.siteModeBtn, locationMode === 'different' && s.siteModeBtnDifferentActive]}
+              >
+                <Ionicons
+                  name={locationMode === 'different' ? 'location' : 'map-outline'}
+                  size={16}
+                  color={locationMode === 'different' ? '#fff' : C.red}
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={[s.siteModeText, { color: locationMode === 'different' ? '#fff' : C.red }]}>
+                  Different Location
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={s.locChipWrap}>
+              {QUICK_CONFIRM_LOCATIONS.map((place) => {
+                const selected = emergencyLocation.trim().toLowerCase() === place.toLowerCase();
+                return (
+                  <TouchableOpacity
+                    key={place}
+                    activeOpacity={0.75}
+                    onPress={() => setEmergencyLocation(place)}
+                    style={[s.locChip, selected && s.locChipActive]}
+                  >
+                    <Ionicons
+                      name="location-outline"
+                      size={12}
+                      color={selected ? '#fff' : C.forest}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text style={[s.locChipText, selected && s.locChipTextActive]}>{place}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Field
+              label={
+                locationMode === 'different'
+                  ? 'Exact Emergency Location (Required — away from your GPS)'
+                  : 'Exact Spot / Building / Room (Optional)'
+              }
+              value={emergencyLocation}
+              onChangeText={setEmergencyLocation}
+              placeholder={
+                locationMode === 'different'
+                  ? 'Tap a campus location above or type building / room...'
+                  : 'e.g. Science Building, 2nd Floor (or leave blank for GPS)'
+              }
+              maxLength={200}
+              style={{ marginBottom: 0 }}
+            />
+          </View>
 
           {/* Anti-Prank Ordinance Warning Banner */}
           <View style={s.antiPrankBanner}>
@@ -3360,6 +3455,61 @@ const s = StyleSheet.create({
     color: C.forest,
   },
   locChipTextActive: {
+    color: '#fff',
+  },
+  emergencySiteCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 14,
+    marginTop: 10,
+    ...SHADOWS.sm,
+  },
+  emergencySiteQuestion: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: C.text,
+    letterSpacing: 0.5,
+  },
+  emergencySiteHint: {
+    fontSize: 12,
+    color: C.sub,
+    lineHeight: 17,
+    marginTop: 3,
+    marginBottom: 10,
+  },
+  siteModeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  siteModeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: C.forestBorder,
+    backgroundColor: C.forestBg,
+  },
+  siteModeBtnActive: {
+    backgroundColor: C.forest,
+    borderColor: C.forest,
+  },
+  siteModeBtnDifferentActive: {
+    backgroundColor: C.red,
+    borderColor: C.red,
+  },
+  siteModeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: C.forest,
+  },
+  siteModeTextActive: {
     color: '#fff',
   },
 });
