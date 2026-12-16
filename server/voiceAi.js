@@ -433,22 +433,35 @@ async function detectAndTranslateText(text) {
 /**
  * Transcribe recorded emergency audio and automatically detect language + translate.
  */
-async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallbackText = '' }) {
+async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallbackText = '', purpose = 'emergency' }) {
   const cleanBase64 = String(audioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+  const isLocationMode = purpose === 'location';
 
   // 1. Gemini Fast Multimodal Audio Transcription + Dialect Detection + Translation
   if (cleanBase64 && process.env.GEMINI_API_KEY) {
-    const prompt = [
-      'Listen carefully to this campus emergency voice recording from Surigao del Norte, Philippines.',
-      'The speaker may speak Surigaonon, Cebuano, Filipino (Tagalog), or English.',
-      'If the recording is silent, contains only background noise/static, or has no clear spoken words, return {"noSpeech":true,"detectedLanguage":"English","originalText":"","translatedText":""}.',
-      'Otherwise:',
-      '1. Transcribe the exact spoken words cleanly into originalText in the original language/dialect (omit filler sounds like "uh", "um", "ah").',
-      '2. Identify detectedLanguage strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
-      '3. ALWAYS translate originalText into clear, concise, responder-ready English in translatedText (NEVER leave Surigaonon/Cebuano/Tagalog untranslated; if already English, write clear English).',
-      'Example: {"noSpeech":false,"detectedLanguage":"Surigaonon","originalText":"Tabang gari nagdugo an ija ulo","translatedText":"Help please, their head is bleeding."}',
-      'Return ONLY raw JSON.',
-    ].join('\n');
+    const prompt = isLocationMode
+      ? [
+          'Listen carefully to this spoken location message from a user at Surigao del Norte State University (Surigao City, Philippines).',
+          'The speaker may speak Surigaonon, Cebuano, Filipino (Tagalog), or English to describe their current physical location (building, floor, room, gate, office, or landmark).',
+          'If the recording is silent, contains only background noise/static, or has no clear spoken words, return {"noSpeech":true,"detectedLanguage":"English","originalText":"","translatedText":""}.',
+          'Otherwise:',
+          '1. Transcribe the exact spoken words cleanly into originalText in the original language/dialect (omit filler sounds like "uh", "um", "ah").',
+          '2. Identify detectedLanguage strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
+          '3. Format the described location cleanly and concisely for campus responders in translatedText (e.g. "Science Building, 2nd Floor near stairs" or "Outside Library Gate"). NEVER leave Surigaonon/Cebuano/Tagalog untranslated.',
+          'Example: {"noSpeech":false,"detectedLanguage":"Surigaonon","originalText":"Yaon ako kuman diri sa Science Building ikaduha na floor","translatedText":"Science Building, 2nd Floor"}',
+          'Return ONLY raw JSON.',
+        ].join('\n')
+      : [
+          'Listen carefully to this campus emergency voice recording from Surigao del Norte, Philippines.',
+          'The speaker may speak Surigaonon, Cebuano, Filipino (Tagalog), or English.',
+          'If the recording is silent, contains only background noise/static, or has no clear spoken words, return {"noSpeech":true,"detectedLanguage":"English","originalText":"","translatedText":""}.',
+          'Otherwise:',
+          '1. Transcribe the exact spoken words cleanly into originalText in the original language/dialect (omit filler sounds like "uh", "um", "ah").',
+          '2. Identify detectedLanguage strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
+          '3. ALWAYS translate originalText into clear, concise, responder-ready English in translatedText (NEVER leave Surigaonon/Cebuano/Tagalog untranslated; if already English, write clear English).',
+          'Example: {"noSpeech":false,"detectedLanguage":"Surigaonon","originalText":"Tabang gari nagdugo an ija ulo","translatedText":"Help please, their head is bleeding."}',
+          'Return ONLY raw JSON.',
+        ].join('\n');
 
     const gem = await callGeminiJson({
       parts: [

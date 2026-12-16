@@ -1431,9 +1431,9 @@ function ActiveIncidentCard({ report, onCancel, onConfirmLocation }) {
   );
 }
 
-// Clean SOS Report Submission & GPS Verification Modal (after SOS Circle voice recording)
+// Clean SOS Report Submission & Voice Location Verification Modal (after SOS Circle voice recording)
 function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSent }) {
-  const { padH, topInset, modalBottomInset, isSmallPhone } = useResponsive();
+  const { padH, topInset, modalBottomInset } = useResponsive();
   const [originalText, setOriginalText] = useState('');
   const [translatedText, setTranslatedText] = useState('');
   const [detectedLanguage, setDetectedLanguage] = useState(null);
@@ -1444,8 +1444,11 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
 
   const [coords, setCoords] = useState(initialCoords || null);
   const [gps, setGps] = useState(initialCoords ? 'ok' : 'idle'); // idle | loading | ok | denied | failed
-  const [locationMode, setLocationMode] = useState('current'); // 'current' | 'different'
   const [emergencyLocation, setEmergencyLocation] = useState('');
+  const [locationOriginalText, setLocationOriginalText] = useState('');
+  const [locationLanguage, setLocationLanguage] = useState(null);
+  const [locVoiceError, setLocVoiceError] = useState(false);
+  const [locBusy, setLocBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [offCampusModalOpen, setOffCampusModalOpen] = useState(false);
 
@@ -1504,8 +1507,11 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
       setTranslating(false);
       setCoords(initialCoords || null);
       setGps(initialCoords ? 'ok' : 'loading');
-      setLocationMode('current');
       setEmergencyLocation('');
+      setLocationOriginalText('');
+      setLocationLanguage(null);
+      setLocVoiceError(false);
+      setLocBusy(false);
       setOffCampusModalOpen(false);
       getGps();
     }
@@ -1549,15 +1555,15 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
 
   const send = async (forceOffCampus = false) => {
     const cleanEmergencyLoc = emergencyLocation.trim();
-    if (locationMode === 'different' && !cleanEmergencyLoc) {
+    if (!cleanEmergencyLoc && !locVoiceError) {
       Alert.alert(
-        'Specify Emergency Location',
-        'Please tap or type where the emergency is happening so responders go to the right place.'
+        'Voice Location Needed',
+        'Please send a short voice message describing your current location above.'
       );
       return;
     }
 
-    if (locationMode === 'current' && coords && !geofence.isInsideCampus && !forceOffCampus) {
+    if (coords && !geofence.isInsideCampus && !forceOffCampus) {
       setOffCampusModalOpen(true);
       return;
     }
@@ -1580,8 +1586,8 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
       const finalLng = coords?.lng;
       const { report } = await api.post('/api/reports', {
         locationText: cleanEmergencyLoc,
-        confirmedLocation: cleanEmergencyLoc || (locationMode === 'current' ? 'Current GPS Location' : ''),
-        locationMode,
+        confirmedLocation: cleanEmergencyLoc || 'Current GPS Location',
+        locationMode: 'current',
         lat: finalLat,
         lng: finalLng,
         note: (finalTranslated || finalOriginal).trim(),
@@ -1589,7 +1595,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
         translatedText: finalTranslated || finalOriginal,
         detectedLanguage: finalLang,
         isVoiceReport,
-        isOffCampus: locationMode === 'current' ? !geofence.isInsideCampus : false,
+        isOffCampus: !geofence.isInsideCampus,
         distanceToCampus: geofence.distanceMeters,
       });
       setOffCampusModalOpen(false);
@@ -1605,7 +1611,8 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
   const canSend =
     !sending &&
     !translating &&
-    (locationMode === 'different' ? Boolean(emergencyLocation.trim()) : Boolean(coords) || Boolean(emergencyLocation.trim()) || Boolean(originalText.trim()) || Boolean(translatedText.trim()));
+    !locBusy &&
+    (Boolean(emergencyLocation.trim()) || (locVoiceError && Boolean(coords)));
 
   const gpsBadge = {
     loading: { text: 'Locking GPS coordinates...', color: C.amber, icon: 'navigate-circle-outline' },
@@ -1785,91 +1792,21 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
             </View>
           ) : null}
 
-          <View style={s.emergencySiteCard}>
-            <Text style={s.emergencySiteQuestion}>WHERE IS THE EMERGENCY HAPPENING?</Text>
-            <Text style={s.emergencySiteHint}>
-              Confirm if the incident is at your current location, or specify another location on campus.
-            </Text>
-
-            <View style={[s.siteModeRow, isSmallPhone && { flexDirection: 'column' }]}>
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => {
-                  smoothLayout();
-                  setLocationMode('current');
-                }}
-                style={[s.siteModeBtn, locationMode === 'current' && s.siteModeBtnActive]}
-              >
-                <Ionicons
-                  name={locationMode === 'current' ? 'checkmark-circle' : 'locate-outline'}
-                  size={16}
-                  color={locationMode === 'current' ? '#fff' : C.forest}
-                  style={{ marginRight: 6 }}
-                />
-                <Text style={[s.siteModeText, locationMode === 'current' && s.siteModeTextActive]}>
-                  My Current Location
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => {
-                  smoothLayout();
-                  setLocationMode('different');
-                }}
-                style={[s.siteModeBtn, locationMode === 'different' && s.siteModeBtnDifferentActive]}
-              >
-                <Ionicons
-                  name={locationMode === 'different' ? 'location' : 'map-outline'}
-                  size={16}
-                  color={locationMode === 'different' ? '#fff' : C.red}
-                  style={{ marginRight: 6 }}
-                />
-                <Text style={[s.siteModeText, { color: locationMode === 'different' ? '#fff' : C.red }]}>
-                  Different Location
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={s.locChipWrap}>
-              {QUICK_CONFIRM_LOCATIONS.map((place) => {
-                const selected = emergencyLocation.trim().toLowerCase() === place.toLowerCase();
-                return (
-                  <TouchableOpacity
-                    key={place}
-                    activeOpacity={0.75}
-                    onPress={() => setEmergencyLocation(place)}
-                    style={[s.locChip, selected && s.locChipActive]}
-                  >
-                    <Ionicons
-                      name="location-outline"
-                      size={12}
-                      color={selected ? '#fff' : C.forest}
-                      style={{ marginRight: 4 }}
-                    />
-                    <Text style={[s.locChipText, selected && s.locChipTextActive]}>{place}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <Field
-              label={
-                locationMode === 'different'
-                  ? 'Exact Emergency Location (Required — away from your GPS)'
-                  : 'Exact Spot / Building / Room (Optional)'
-              }
-              value={emergencyLocation}
-              onChangeText={setEmergencyLocation}
-              placeholder={
-                locationMode === 'different'
-                  ? 'Tap a campus location above or type building / room...'
-                  : 'e.g. Science Building, 2nd Floor (or leave blank for GPS)'
-              }
-              maxLength={200}
-              style={{ marginBottom: 0 }}
-            />
-          </View>
+          {/* Voice Location Transcription Card (Voice-Only, No Manual Typing Required) */}
+          <VoiceLocationRecorder
+            locationText={emergencyLocation}
+            originalText={locationOriginalText}
+            detectedLanguage={locationLanguage}
+            onBusyChange={setLocBusy}
+            onTranscribed={({ locationText: locTxt, originalText: origTxt, detectedLanguage: lang }) => {
+              smoothLayout();
+              setEmergencyLocation(locTxt || '');
+              setLocationOriginalText(origTxt || '');
+              setLocationLanguage(lang || null);
+              setLocVoiceError(false);
+            }}
+            onFallbackAllowed={() => setLocVoiceError(true)}
+          />
 
           {/* Anti-Prank Ordinance Warning Banner */}
           <View style={s.antiPrankBanner}>
@@ -1891,6 +1828,11 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
             icon={<Ionicons name="warning" size={20} color="#fff" />}
             style={{ paddingVertical: 16, marginTop: 12, ...SHADOWS.glow(C.red) }}
           />
+          {!emergencyLocation.trim() && !locVoiceError ? (
+            <Text style={s.voiceLocRequiredHint}>
+              Send a voice message describing your location above to transmit SOS.
+            </Text>
+          ) : null}
         </ScrollView>
 
         {/* Intelligent 911 Fallback Modal when triggered outside campus */}
@@ -1905,28 +1847,231 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
   );
 }
 
-const QUICK_CONFIRM_LOCATIONS = [
-  'Main Building',
-  'Academic Building',
-  'Engineering Building',
-  'Science Building',
-  'Library',
-  'Gymnasium',
-  'Canteen',
-  'Campus Clinic',
-  'Admin Building',
-  'Main Gate',
-];
+// Reusable Voice-Only Location Transcription Component (no manual typing required)
+function VoiceLocationRecorder({
+  locationText,
+  originalText,
+  detectedLanguage,
+  onTranscribed,
+  onBusyChange,
+  onFallbackAllowed,
+}) {
+  const locRecorder = useAudioRecorder(VOICE_SOS_RECORDING);
+  const locRecState = useAudioRecorderState(locRecorder, 250);
+  const [transcribing, setTranscribing] = useState(false);
+  const [notice, setNotice] = useState('');
+  const pulse = useRef(new Animated.Value(1)).current;
 
-// Post-SOS Location Confirmation Modal (shown after sending a voice emergency report)
+  const isRecording = Boolean(locRecState?.isRecording);
+  const recSeconds = Math.floor((locRecState?.durationMillis || 0) / 1000);
+  const recTimer = `${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, '0')}`;
+
+  useEffect(() => {
+    if (onBusyChange) onBusyChange(isRecording || transcribing);
+  }, [isRecording, transcribing, onBusyChange]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      pulse.setValue(1);
+      return undefined;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1.06, duration: 550, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 1, duration: 550, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isRecording, pulse]);
+
+  const startVoiceLocation = async () => {
+    setNotice('');
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm?.granted) {
+        setNotice('Microphone permission is needed to speak your location.');
+        if (onFallbackAllowed) onFallbackAllowed();
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await locRecorder.prepareToRecordAsync(VOICE_SOS_RECORDING);
+      locRecorder.record();
+    } catch {
+      setNotice('Could not start microphone. Please tap again or proceed with GPS.');
+      if (onFallbackAllowed) onFallbackAllowed();
+    }
+  };
+
+  const cancelVoiceLocation = async () => {
+    try {
+      await locRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    } catch {}
+  };
+
+  const stopAndTranscribeLocation = async () => {
+    const recordedMs = locRecState?.durationMillis || 0;
+    setTranscribing(true);
+    setNotice('');
+    try {
+      await locRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      const uri = locRecorder.uri || locRecorder.getStatus?.()?.url || locRecState?.url;
+      if (!uri || (recordedMs > 0 && recordedMs < 400)) {
+        setNotice('Recording was too short. Please tap the mic and speak your location clearly.');
+        return;
+      }
+
+      const lowerUri = String(uri).toLowerCase();
+      const mimeType = lowerUri.endsWith('.webm')
+        ? 'audio/webm'
+        : lowerUri.endsWith('.3gp')
+          ? 'audio/3gpp'
+          : lowerUri.endsWith('.wav')
+            ? 'audio/wav'
+            : 'audio/mp4';
+
+      const audioBase64 = await audioUriToBase64(uri);
+      const res = await api.post('/api/voice/transcribe', {
+        audioBase64,
+        mimeType,
+        purpose: 'location',
+      });
+
+      const transcribed = (res.translatedText || res.originalText || '').trim();
+      if (res.sttConfigured && transcribed) {
+        onTranscribed({
+          locationText: transcribed,
+          originalText: res.originalText || transcribed,
+          detectedLanguage: res.detectedLanguage || 'English',
+        });
+      } else {
+        setNotice(
+          res.noSpeech
+            ? 'No speech heard clearly. Tap the mic and describe your location closer to the phone.'
+            : res.message || 'Could not transcribe location right now. Please tap to try again.'
+        );
+        if (onFallbackAllowed) onFallbackAllowed();
+      }
+    } catch (e) {
+      setNotice(e?.message || 'Voice transcription failed. Please tap to try again.');
+      if (onFallbackAllowed) onFallbackAllowed();
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const hasSeparateOriginal =
+    Boolean(originalText?.trim()) &&
+    Boolean(locationText?.trim()) &&
+    originalText.trim().toLowerCase() !== locationText.trim().toLowerCase();
+
+  return (
+    <View style={s.emergencySiteCard}>
+      <View style={s.voiceLocHeaderRow}>
+        <View style={s.voiceLocBadge}>
+          <Ionicons name="mic" size={12} color={C.forest} style={{ marginRight: 4 }} />
+          <Text style={s.voiceLocBadgeText}>VOICE LOCATION</Text>
+        </View>
+        {locationText ? (
+          <TouchableOpacity
+            onPress={startVoiceLocation}
+            disabled={transcribing || isRecording}
+            style={s.voiceActionPill}
+          >
+            <Ionicons name="refresh" size={13} color={C.red} style={{ marginRight: 3 }} />
+            <Text style={[s.voiceActionText, { color: C.red }]}>Re-record</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      <Text style={s.emergencySiteQuestion}>Send a voice message describing your location.</Text>
+      <Text style={s.emergencySiteHint}>
+        Tap below and say where you are right now (building, floor, room, or nearby landmark). It will transcribe automatically — no typing needed.
+      </Text>
+
+      {notice ? (
+        <View style={s.voiceNoticeBanner}>
+          <Ionicons name="alert-circle-outline" size={16} color="#B45309" style={{ marginRight: 6 }} />
+          <Text style={s.voiceNoticeText}>{notice}</Text>
+        </View>
+      ) : null}
+
+      {transcribing ? (
+        <View style={s.voiceLocLoadingBox}>
+          <ActivityIndicator size="small" color={C.forest} style={{ marginRight: 10 }} />
+          <Text style={s.voiceLocLoadingText}>Transcribing your voice location...</Text>
+        </View>
+      ) : isRecording ? (
+        <Animated.View style={[s.voiceLocRecBox, { transform: [{ scale: pulse }] }]}>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={stopAndTranscribeLocation}
+            style={s.voiceLocRecMainBtn}
+          >
+            <View style={s.voiceLocRecIconCircle}>
+              <Ionicons name="stop" size={20} color="#fff" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.voiceLocRecTitle}>Recording Location • {recTimer}</Text>
+              <Text style={s.voiceLocRecSub}>Tap here when done speaking to transcribe</Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={cancelVoiceLocation} style={s.voiceLocCancelPill}>
+            <Text style={s.voiceLocCancelText}>Cancel</Text>
+          </TouchableOpacity>
+        </Animated.View>
+      ) : locationText ? (
+        <View style={s.voiceLocResultCard}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+            <Ionicons name="checkmark-circle" size={16} color={C.green} style={{ marginRight: 6 }} />
+            <Text style={s.voiceLocResultLabel}>
+              TRANSCRIBED LOCATION{detectedLanguage ? ` (${detectedLanguage.toUpperCase()})` : ''}
+            </Text>
+          </View>
+          <Text style={s.voiceLocResultText}>{locationText}</Text>
+          {hasSeparateOriginal ? (
+            <Text style={s.voiceLocOrigQuote}>Spoken: &ldquo;{originalText}&rdquo;</Text>
+          ) : null}
+        </View>
+      ) : (
+        <TouchableOpacity
+          activeOpacity={0.84}
+          onPress={startVoiceLocation}
+          style={s.voiceLocTriggerBtn}
+        >
+          <View style={s.voiceLocTriggerIcon}>
+            <Ionicons name="mic" size={22} color="#fff" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.voiceLocTriggerTitle}>TAP TO SPEAK YOUR LOCATION</Text>
+            <Text style={s.voiceLocTriggerSub}>
+              Speak in Surigaonon, Cebuano, Tagalog, or English
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={C.forest} />
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
+
+// Post-SOS Voice Location Update Modal (accessible from ActiveIncidentCard "Update Location")
 function LocationConfirmModal({ report, onConfirmed, onClose }) {
   const { modalMaxWidth, modalMaxHeight, height } = useResponsive();
-  const [locInput, setLocInput] = useState('');
+  const [locText, setLocText] = useState('');
+  const [locOrig, setLocOrig] = useState('');
+  const [locLang, setLocLang] = useState(null);
+  const [locBusy, setLocBusy] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (report) {
-      setLocInput(report.confirmedLocation || '');
+      setLocText(report.confirmedLocation || '');
+      setLocOrig('');
+      setLocLang(null);
+      setLocBusy(false);
       setSaving(false);
     }
   }, [report?.id]);
@@ -1934,9 +2079,9 @@ function LocationConfirmModal({ report, onConfirmed, onClose }) {
   if (!report) return null;
 
   const submitLocation = async () => {
-    const clean = locInput.trim();
+    const clean = locText.trim();
     if (!clean) {
-      Alert.alert('Select or Enter Location', 'Please choose or type where you are so responders can find you.');
+      Alert.alert('Record Voice Location', 'Please record a voice message describing your location first.');
       return;
     }
     setSaving(true);
@@ -1960,43 +2105,25 @@ function LocationConfirmModal({ report, onConfirmed, onClose }) {
       >
         <View style={[s.locConfirmCard, { maxWidth: modalMaxWidth, maxHeight: modalMaxHeight, width: '100%', alignSelf: 'center' }]}>
           <View style={s.locConfirmIconBadge}>
-            <Ionicons name="checkmark-circle" size={26} color={C.green} />
+            <Ionicons name="mic" size={24} color={C.forest} />
           </View>
-          <Text style={s.locConfirmTitle}>SOS Sent! Confirm Your Location</Text>
+          <Text style={s.locConfirmTitle}>Update Your Location by Voice</Text>
           <Text style={s.locConfirmSub}>
-            Responders received your voice alert. Tap or type your exact location to guide them directly to you.
+            Send a voice message describing your location so responders can reach you faster.
           </Text>
 
-          <ScrollView style={{ maxHeight: Math.round(height * 0.42) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            <Text style={s.locConfirmLabel}>QUICK CAMPUS LOCATIONS</Text>
-            <View style={s.locChipWrap}>
-              {QUICK_CONFIRM_LOCATIONS.map((place) => {
-                const selected = locInput.trim().toLowerCase() === place.toLowerCase();
-                return (
-                  <TouchableOpacity
-                    key={place}
-                    activeOpacity={0.75}
-                    onPress={() => setLocInput(place)}
-                    style={[s.locChip, selected && s.locChipActive]}
-                  >
-                    <Ionicons
-                      name="location-outline"
-                      size={13}
-                      color={selected ? '#fff' : C.forest}
-                      style={{ marginRight: 4 }}
-                    />
-                    <Text style={[s.locChipText, selected && s.locChipTextActive]}>{place}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <Field
-              label="Or Specify Building, Floor, Room / Landmark"
-              value={locInput}
-              onChangeText={setLocInput}
-              placeholder="e.g. Science Building, 2nd Floor, Room 204"
-              maxLength={200}
+          <ScrollView style={{ maxHeight: Math.round(height * 0.45) }} showsVerticalScrollIndicator={false}>
+            <VoiceLocationRecorder
+              locationText={locText}
+              originalText={locOrig}
+              detectedLanguage={locLang}
+              onBusyChange={setLocBusy}
+              onTranscribed={({ locationText: t, originalText: o, detectedLanguage: l }) => {
+                smoothLayout();
+                setLocText(t || '');
+                setLocOrig(o || '');
+                setLocLang(l || null);
+              }}
             />
           </ScrollView>
 
@@ -2005,12 +2132,12 @@ function LocationConfirmModal({ report, onConfirmed, onClose }) {
             onPress={submitLocation}
             color={C.forest}
             loading={saving}
-            disabled={!locInput.trim() || saving}
+            disabled={!locText.trim() || saving || locBusy}
             icon={<Ionicons name="navigate" size={18} color="#fff" />}
-            style={{ marginTop: 6 }}
+            style={{ marginTop: 10 }}
           />
           <Btn
-            title="Skip for now"
+            title="Close"
             onPress={onClose}
             outline
             color={C.sub}
@@ -3550,49 +3677,158 @@ const s = StyleSheet.create({
     ...SHADOWS.sm,
   },
   emergencySiteQuestion: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '900',
     color: C.text,
-    letterSpacing: 0.5,
+    marginTop: 6,
   },
   emergencySiteHint: {
     fontSize: 12,
     color: C.sub,
     lineHeight: 17,
     marginTop: 3,
-    marginBottom: 10,
-  },
-  siteModeRow: {
-    flexDirection: 'row',
-    gap: 8,
     marginBottom: 12,
   },
-  siteModeBtn: {
-    flex: 1,
+  voiceLocHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  voiceLocBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.forestBg,
+    borderWidth: 1,
+    borderColor: C.forestBorder,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  voiceLocBadgeText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: C.forest,
+    letterSpacing: 0.5,
+  },
+  voiceLocTriggerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.forestBg,
+    borderWidth: 1.5,
+    borderColor: C.forest,
+    borderRadius: 14,
+    padding: 12,
+  },
+  voiceLocTriggerIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: C.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  voiceLocTriggerTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: C.forest,
+  },
+  voiceLocTriggerSub: {
+    fontSize: 11.5,
+    color: C.sub,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  voiceLocRecBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1.5,
+    borderColor: C.red,
+    borderRadius: 14,
+    padding: 10,
+  },
+  voiceLocRecMainBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  voiceLocRecIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: C.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  voiceLocRecTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: C.redDark,
+  },
+  voiceLocRecSub: {
+    fontSize: 11.5,
+    color: '#991B1B',
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  voiceLocCancelPill: {
+    alignSelf: 'flex-end',
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  voiceLocCancelText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: C.sub,
+  },
+  voiceLocLoadingBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 8,
+    backgroundColor: C.cardSubtle,
     borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: C.forestBorder,
-    backgroundColor: C.forestBg,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
   },
-  siteModeBtnActive: {
-    backgroundColor: C.forest,
-    borderColor: C.forest,
-  },
-  siteModeBtnDifferentActive: {
-    backgroundColor: C.red,
-    borderColor: C.red,
-  },
-  siteModeText: {
-    fontSize: 12,
-    fontWeight: '800',
+  voiceLocLoadingText: {
+    fontSize: 13,
+    fontWeight: '700',
     color: C.forest,
   },
-  siteModeTextActive: {
-    color: '#fff',
+  voiceLocResultCard: {
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1.5,
+    borderColor: '#86EFAC',
+    borderRadius: 12,
+    padding: 12,
+  },
+  voiceLocResultLabel: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: C.green,
+    letterSpacing: 0.5,
+  },
+  voiceLocResultText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: C.text,
+    lineHeight: 22,
+  },
+  voiceLocOrigQuote: {
+    fontSize: 12,
+    color: C.sub,
+    fontStyle: 'italic',
+    marginTop: 4,
+  },
+  voiceLocRequiredHint: {
+    textAlign: 'center',
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: C.sub,
+    marginTop: 8,
   },
 });

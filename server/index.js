@@ -384,8 +384,8 @@ app.get('/api/report-types', (_req, res) => res.json({ types: REPORT_TYPES }));
 
 // Voice SOS: Transcribe audio & automatically detect language + translate
 app.post('/api/voice/transcribe', auth, wrap(async (req, res) => {
-  const { audioBase64, mimeType, fallbackText } = req.body || {};
-  const result = await processVoiceAudio({ audioBase64, mimeType, fallbackText });
+  const { audioBase64, mimeType, fallbackText, purpose } = req.body || {};
+  const result = await processVoiceAudio({ audioBase64, mimeType, fallbackText, purpose });
   res.json(result);
 }));
 
