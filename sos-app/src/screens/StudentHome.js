@@ -35,6 +35,7 @@ import { fetchLiveWeather, generateHazardAnalysis, getAiSafetyAdvice } from '../
 import { checkCampusGeofence } from '../services/geofence';
 import { smoothLayout, useKeyboard, useResponsive } from '../responsive';
 import OffCampusModal from '../components/OffCampusModal';
+import EmergencyContactsSection from '../components/EmergencyContactsSection';
 import TransactionSummary from '../components/TransactionSummary';
 import ReportDetail from '../components/ReportDetail';
 
@@ -660,7 +661,7 @@ export default function StudentHome() {
   );
 }
 
-// Separate Page: Direct Campus Hotline & Spatial Geofence Status
+// Separate Page: Direct Campus & Emergency Contacts
 function DirectCampusView({ presence, geofence, loading, onRefresh }) {
   const { padH } = useResponsive();
   return (
@@ -673,9 +674,9 @@ function DirectCampusView({ presence, geofence, loading, onRefresh }) {
     >
       <View style={s.pageSubHeaderRow}>
         <View style={{ flex: 1 }}>
-          <Text style={s.pageSubHeaderTitle}>DIRECT CAMPUS &amp; HOTLINE</Text>
+          <Text style={s.pageSubHeaderTitle}>DIRECT CAMPUS &amp; CONTACTS</Text>
           <Text style={s.pageSubHeaderDesc}>
-            SNSU Main Campus perimeter &amp; emergency contact dispatch
+            SNSU Main Campus status &amp; direct emergency hotlines
           </Text>
         </View>
         <TouchableOpacity onPress={onRefresh} style={s.refreshHeaderBtn} activeOpacity={0.75}>
@@ -733,46 +734,14 @@ function DirectCampusView({ presence, geofence, loading, onRefresh }) {
           <Text style={s.boundarySubText}>
             {geofence.isInsideCampus
               ? `Inside ${CAMPUS_CONFIG.radiusMeters}m Safe Zone • Campus Responders Ready`
-              : `~${geofence.distanceFormatted} from SNSU • 911 Hotline Fallback Ready`}
+              : `~${geofence.distanceFormatted} from SNSU • Emergency Hotlines Ready`}
           </Text>
           <Text style={s.campusAddressText}>{CAMPUS_CONFIG.address}</Text>
         </View>
       </View>
 
-      {/* Direct Campus Security Hotline Card */}
-      <View style={s.hotlineCard}>
-        <View style={s.hotlineIcon}>
-          <Ionicons name="call" size={22} color={C.forest} />
-        </View>
-        <View style={{ flex: 1, marginRight: 10 }}>
-          <Text style={s.hotlineTitle}>Direct Campus Security Hotline</Text>
-          <Text style={s.hotlineDesc}>
-            Immediate emergency voice line ({EMERGENCY_NUMBER}) for urgent off-campus or direct dispatch assistance.
-          </Text>
-        </View>
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => Linking.openURL(`tel:${EMERGENCY_NUMBER}`)}
-          style={s.hotlineBtn}
-        >
-          <Ionicons name="call" size={14} color="#0E2012" style={{ marginRight: 4 }} />
-          <Text style={s.hotlineBtnText}>CALL</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Campus Safety Guidelines Card */}
-      <View style={s.campusGuideCard}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
-          <Ionicons name="information-circle" size={18} color={C.forest} style={{ marginRight: 6 }} />
-          <Text style={s.campusGuideTitle}>GEOFENCE &amp; HOTLINE PROTOCOL</Text>
-        </View>
-        <Text style={s.campusGuideText}>
-          • Reports triggered inside the {CAMPUS_CONFIG.radiusMeters}-meter SNSU Main Campus perimeter are routed immediately to on-duty campus safety responders.
-        </Text>
-        <Text style={s.campusGuideText}>
-          • Reports triggered outside campus grounds automatically trigger the 911 Emergency Fallback modal for rapid municipal assistance.
-        </Text>
-      </View>
+      {/* Local Emergency Contacts (Direct Dial) */}
+      <EmergencyContactsSection />
     </ScrollView>
   );
 }

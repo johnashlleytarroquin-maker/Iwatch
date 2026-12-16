@@ -400,10 +400,12 @@ async function getStats() {
 }
 
 // ---------- Responder Group Chat Helpers (stored in audit_log with target_type='responder_gc') ----------
+const ADMIN_GC_NICKNAME = 'Sir Dela Cruz';
+
 async function getResponderChatMessages(limit = 80) {
   const { data, error } = await supabase
     .from('audit_log')
-    .select('id, actor_id, action, target_id, details, created_at, actor:users!actor_id(name, avatar)')
+    .select('id, actor_id, action, target_id, details, created_at, actor:users!actor_id(name, role, avatar)')
     .eq('target_type', 'responder_gc')
     .order('id', { ascending: false })
     .limit(limit);
@@ -415,10 +417,16 @@ async function getResponderChatMessages(limit = 80) {
     try {
       payload = JSON.parse(row.details || '{}');
     } catch {}
+    const senderRole = row.actor?.role || payload.senderRole || null;
+    const senderName =
+      senderRole === 'admin'
+        ? ADMIN_GC_NICKNAME
+        : row.actor?.name || payload.senderName || 'Responder';
     return {
       id: row.id,
       senderId: row.actor_id,
-      senderName: row.actor?.name || payload.senderName || 'Responder',
+      senderRole,
+      senderName,
       senderAvatar: row.actor?.avatar || null,
       message: payload.message || '',
       messageType: payload.messageType || (row.action === 'gc_backup_request' ? 'backup_request' : 'text'),
@@ -433,6 +441,7 @@ async function getResponderChatMessages(limit = 80) {
 async function saveResponderChatMessage({
   senderId,
   senderName,
+  senderRole = null,
   message,
   messageType = 'text',
   reportId = null,
@@ -441,6 +450,7 @@ async function saveResponderChatMessage({
 }) {
   const detailsObj = {
     senderName,
+    senderRole,
     message,
     messageType,
     reportId: reportId || null,
@@ -456,14 +466,20 @@ async function saveResponderChatMessage({
       target_id: reportId ? Number(reportId) : 0,
       details: JSON.stringify(detailsObj),
     })
-    .select('id, actor_id, action, target_id, details, created_at, actor:users!actor_id(name, avatar)')
+    .select('id, actor_id, action, target_id, details, created_at, actor:users!actor_id(name, role, avatar)')
     .single();
 
   if (error) throw error;
+  const resolvedRole = data.actor?.role || senderRole || null;
+  const resolvedName =
+    resolvedRole === 'admin'
+      ? ADMIN_GC_NICKNAME
+      : senderName || data.actor?.name || 'Responder';
   return {
     id: data.id,
     senderId: data.actor_id,
-    senderName: data.actor?.name || senderName || 'Responder',
+    senderRole: resolvedRole,
+    senderName: resolvedName,
     senderAvatar: data.actor?.avatar || null,
     message,
     messageType,

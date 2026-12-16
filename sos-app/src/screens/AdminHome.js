@@ -22,13 +22,15 @@ import { useResponsive, useKeyboard } from '../responsive';
 import { Avatar, Badge, Btn, Card, Chip, Empty, FadeSlideView, Field, Header, TabBar } from '../ui';
 import { ACTIVE, C, SHADOWS, fmtTime, roleDisplay, timeAgo } from '../theme';
 import AlertModal from '../components/AlertModal';
+import EmergencyContactsSection from '../components/EmergencyContactsSection';
+import ResponderGroupChat from '../components/ResponderGroupChat';
 import ReportDetail from '../components/ReportDetail';
 import ReportList, { sortActive } from '../components/ReportList';
 
 export default function AdminHome() {
   const { user, logout, socket } = useAuth();
   const { keyboardVisible } = useKeyboard();
-  const { reports, loading, reload, patch, alertReport, dismissAlert } = useReports();
+  const { reports, loading, reload, patch, alertReport, dismissAlert, gcUnread, clearGcUnread } = useReports();
   const [tab, setTab] = useState('overview');
   const [stats, setStats] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -71,6 +73,12 @@ export default function AdminHome() {
       socket.off('presence:update');
     };
   }, [socket, loadStats]);
+
+  useEffect(() => {
+    if (tab === 'gc' && gcUnread > 0) {
+      clearGcUnread();
+    }
+  }, [tab, gcUnread, clearGcUnread]);
 
   const active = sortActive(reports.filter((r) => ACTIVE.includes(r.status)));
   const selected = reports.find((r) => r.id === selectedId) || null;
@@ -115,6 +123,13 @@ export default function AdminHome() {
             />
           )}
           {tab === 'accounts' && <Accounts onChanged={loadStats} onOpenRegister={() => setRegisterModalOpen(true)} />}
+          {tab === 'gc' && (
+            <ResponderGroupChat
+              activeReports={active}
+              onReportUpdated={patch}
+              onOpenReport={(rid) => setSelectedId(rid)}
+            />
+          )}
           {tab === 'history' && <History />}
         </FadeSlideView>
       </View>
@@ -122,11 +137,15 @@ export default function AdminHome() {
       {!keyboardVisible ? (
         <TabBar
           active={tab}
-          onChange={setTab}
+          onChange={(nextTab) => {
+            setTab(nextTab);
+            if (nextTab === 'gc') clearGcUnread();
+          }}
           tabs={[
             { key: 'overview', label: 'Overview', badge: stats?.activeReports || 0 },
             { key: 'approvals', label: 'Approvals', badge: stats?.pendingResponders || 0 },
             { key: 'accounts', label: 'Accounts' },
+            { key: 'gc', label: 'Group Chat', badge: gcUnread },
             { key: 'history', label: 'Audit Log' },
           ]}
         />
@@ -230,6 +249,11 @@ function Overview({ stats, onOpenRegister }) {
           <Ionicons name="arrow-forward" size={15} color={C.forest} />
         </View>
       </TouchableOpacity>
+      <EmergencyContactsSection
+        title="EMERGENCY CONTACTS"
+        subtitle="Direct dial local police, fire protection, and hospital hotlines"
+        style={{ marginTop: 16, marginBottom: 6 }}
+      />
       <Text style={s.sectionHeader}>LIVE EMERGENCY DISPATCHES</Text>
     </View>
   );
@@ -643,11 +667,12 @@ function formatAuditEvent(h) {
     try {
       payload = JSON.parse(h.details || '{}');
     } catch {}
+    const poster = h.actorRole === 'admin' ? 'Sir Dela Cruz' : who;
     const isBackup = h.action === 'gc_backup_request';
     return {
       title: isBackup
-        ? `${who} sent a Backup Request in Group Chat`
-        : `${who} posted in Responder Group Chat`,
+        ? `${poster} sent a Backup Request in Group Chat`
+        : `${poster} posted in Responder Group Chat`,
       detail: payload.message || (payload.backupLocation ? `Location: ${payload.backupLocation}` : ''),
       category: 'GROUP CHAT',
       icon: isBackup ? 'megaphone' : 'chatbubbles',

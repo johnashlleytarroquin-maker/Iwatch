@@ -32,6 +32,7 @@ export default function ResponderGroupChat({
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [onlineResponders, setOnlineResponders] = useState([]);
+  const [onlineAdmins, setOnlineAdmins] = useState([]);
   const [totalResponders, setTotalResponders] = useState(0);
 
   const [text, setText] = useState('');
@@ -51,6 +52,7 @@ export default function ResponderGroupChat({
       const data = await api.get('/api/responder-chat');
       setMessages(Array.isArray(data.messages) ? data.messages : []);
       setOnlineResponders(Array.isArray(data.onlineResponders) ? data.onlineResponders : []);
+      setOnlineAdmins(Array.isArray(data.onlineAdmins) ? data.onlineAdmins : []);
       setTotalResponders(data.totalResponders || 0);
     } catch {
       // keep existing messages
@@ -95,6 +97,9 @@ export default function ResponderGroupChat({
       if (Array.isArray(data?.onlineResponders)) {
         setOnlineResponders(data.onlineResponders);
       }
+      if (Array.isArray(data?.onlineAdmins)) {
+        setOnlineAdmins(data.onlineAdmins);
+      }
     };
 
     socket.on('gc:message', onGcMessage);
@@ -134,18 +139,21 @@ export default function ResponderGroupChat({
     }
   };
 
-  // Strictly accessible to authorized responder accounts only
-  if (user?.role !== 'responder') {
+  // Accessible to authorized responders and Admin ("Sir Dela Cruz")
+  const isStaff = user?.role === 'responder' || user?.role === 'admin';
+  if (!isStaff) {
     return (
       <View style={s.restrictedBox}>
         <Ionicons name="lock-closed" size={34} color={C.red} />
-        <Text style={s.restrictedTitle}>Authorized Responders Only</Text>
+        <Text style={s.restrictedTitle}>Authorized Responders &amp; Admin Only</Text>
         <Text style={s.restrictedSub}>
-          This group chat channel is restricted to verified on-duty responders.
+          This group chat channel is restricted to verified responders and the administrator.
         </Text>
       </View>
     );
   }
+  const isAdminUser = user?.role === 'admin';
+  const totalOnlineStaff = onlineResponders.length + onlineAdmins.length;
 
   const pickActiveReport = (r) => {
     if (!r) {
@@ -228,7 +236,8 @@ export default function ResponderGroupChat({
               Responder Group Chat (GC)
             </Text>
             <Text style={s.channelSub} numberOfLines={1}>
-              {onlineResponders.length} Online • {totalResponders} Authorized Responder(s)
+              {totalOnlineStaff} Online • {totalResponders} Responder(s) + Admin
+              {isAdminUser ? ' • You: Sir Dela Cruz' : ''}
             </Text>
           </View>
         </View>
@@ -285,6 +294,8 @@ export default function ResponderGroupChat({
           messages.map((m) => {
             const isMine = m.senderId === user?.id;
             const isBackup = m.messageType === 'backup_request';
+            const isAdminMsg = m.senderRole === 'admin' || m.senderName === 'Sir Dela Cruz';
+            const displayName = isAdminMsg ? 'Sir Dela Cruz' : m.senderName;
             const linkedActive = activeReports.find((r) => r.id === m.reportId && ACTIVE.includes(r.status));
             const alreadyJoined = linkedActive?.backupResponders?.some((b) => b.id === user?.id);
 
@@ -293,9 +304,9 @@ export default function ResponderGroupChat({
                 {!isMine ? (
                   <Avatar
                     uri={m.senderAvatar}
-                    name={m.senderName}
+                    name={displayName}
                     size="sm"
-                    color={isBackup ? C.red : C.forest}
+                    color={isBackup ? C.red : isAdminMsg ? C.goldDark : C.forest}
                     style={{ marginRight: 8, marginTop: 2 }}
                   />
                 ) : null}
@@ -312,15 +323,22 @@ export default function ResponderGroupChat({
                 >
                   {/* Sender Name & Timestamp */}
                   <View style={s.bubbleMetaRow}>
-                    <Text
-                      style={[
-                        s.senderName,
-                        isBackup ? { color: '#991B1B' } : isMine ? { color: '#DCFCE7' } : { color: C.forest },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {isMine ? `${m.senderName} (You)` : m.senderName}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 5 }}>
+                      <Text
+                        style={[
+                          s.senderName,
+                          isBackup ? { color: '#991B1B' } : isMine ? { color: '#DCFCE7' } : { color: C.forest },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {isMine ? `${displayName} (You)` : displayName}
+                      </Text>
+                      {isAdminMsg ? (
+                        <View style={[s.adminRolePill, isMine && s.adminRolePillMine]}>
+                          <Text style={[s.adminRolePillText, isMine && { color: '#0E2012' }]}>ADMIN</Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <Text
                       style={[
                         s.timestampText,
@@ -360,7 +378,7 @@ export default function ResponderGroupChat({
                   {/* Backup Coordination Actions inside the GC bubble */}
                   {isBackup && m.reportId ? (
                     <View style={s.backupActionsRow}>
-                      {!isMine && linkedActive && !alreadyJoined ? (
+                      {!isMine && !isAdminUser && linkedActive && !alreadyJoined ? (
                         <Btn
                           title="I'M RESPONDING (BACKUP)"
                           onPress={() => acceptBackupFromChat(m.reportId)}
@@ -637,6 +655,24 @@ const s = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '800',
     flexShrink: 1,
+  },
+  adminRolePill: {
+    backgroundColor: C.goldBg,
+    borderWidth: 1,
+    borderColor: C.gold,
+    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  adminRolePillMine: {
+    backgroundColor: C.gold,
+    borderColor: '#fff',
+  },
+  adminRolePillText: {
+    fontSize: 9,
+    fontWeight: '900',
+    color: C.goldDark,
+    letterSpacing: 0.4,
   },
   timestampText: {
     fontSize: 10,

@@ -394,6 +394,8 @@ export function TabBar({ tabs, active, onChange }) {
         return <Ionicons name={on ? 'partly-sunny' : 'partly-sunny-outline'} size={22} color={on ? C.forest : C.muted} />;
       case 'campus':
         return <Ionicons name={on ? 'call' : 'call-outline'} size={22} color={on ? C.forest : C.muted} />;
+      case 'contacts':
+        return <Ionicons name={on ? 'call' : 'call-outline'} size={22} color={on ? C.forest : C.muted} />;
       case 'summary':
         return <Ionicons name={on ? 'document-text' : 'document-text-outline'} size={22} color={on ? C.forest : C.muted} />;
       case 'live':

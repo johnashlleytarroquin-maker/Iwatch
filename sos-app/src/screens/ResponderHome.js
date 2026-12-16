@@ -20,6 +20,7 @@ import { ACTIVE, C, SHADOWS, fmtTime } from '../theme';
 import { api, getToken } from '../api';
 import { useKeyboard, useResponsive } from '../responsive';
 import AlertModal from '../components/AlertModal';
+import EmergencyContactsSection from '../components/EmergencyContactsSection';
 import ResponderGroupChat from '../components/ResponderGroupChat';
 import ReportDetail from '../components/ReportDetail';
 import ReportList, { sortActive } from '../components/ReportList';
@@ -236,6 +237,17 @@ export default function ResponderHome() {
                 setSelectedId(rid);
               }}
             />
+          ) : tab === 'contacts' ? (
+            <ScrollView
+              style={{ flex: 1, backgroundColor: C.bg }}
+              contentContainerStyle={{ padding: padH, paddingBottom: 36, width: '100%', maxWidth: 680, alignSelf: 'center' }}
+            >
+              <EmergencyContactsSection
+                title="EMERGENCY CONTACTS"
+                subtitle="Direct dial local police, fire, and hospital response units"
+                style={{ marginTop: 2 }}
+              />
+            </ScrollView>
           ) : tab === 'history' ? (
             <ReportList
               data={history}
@@ -268,6 +280,7 @@ export default function ResponderHome() {
           tabs={[
             { key: 'live', label: 'Live Alerts', badge: waiting },
             { key: 'gc', label: 'Group Chat', badge: gcUnread },
+            { key: 'contacts', label: 'Contacts' },
             { key: 'history', label: 'History' },
             { key: 'summary', label: 'Summary' },
           ]}

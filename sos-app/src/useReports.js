@@ -87,7 +87,7 @@ export function useReports() {
     const onGcMessage = (msg) => {
       if (!msg || msg.senderId === user?.id) return;
       setGcUnread((c) => c + 1);
-      if (user?.role === 'responder') {
+      if (user?.role === 'responder' || user?.role === 'admin') {
         presentGcNotification(msg, user);
       }
     };

@@ -508,21 +508,25 @@ app.get('/api/reports/:id', auth, wrap(async (req, res) => {
   res.json({ report, timeline });
 }));
 
-// ---------- Responder-Only Group Chat (GC) & Backup Coordination ----------
+// ---------- Responder & Admin Group Chat (GC) & Backup Coordination ----------
+const ADMIN_GC_NICKNAME = 'Sir Dela Cruz';
+
 async function getRespondersDirectory(currentUserId) {
   const allResponders = await getUsers({ role: 'responder', status: 'approved' }).catch(() => []);
   const presence = getPresenceSummary();
   const onlineList = presence.onlineResponders || [];
+  const onlineAdmins = presence.onlineAdmins || [];
   return {
     totalResponders: allResponders.length,
     otherRespondersCount: allResponders.filter((u) => u.id !== currentUserId).length,
     onlineCount: onlineList.length,
     onlineResponders: onlineList,
+    onlineAdmins,
   };
 }
 
-// Exclusively for registered & approved responders (role === 'responder')
-app.get('/api/responder-chat', auth, role('responder'), wrap(async (req, res) => {
+// Accessible to approved responders and Admin ("Sir Dela Cruz")
+app.get('/api/responder-chat', auth, role('responder', 'admin'), wrap(async (req, res) => {
   const [messages, directory] = await Promise.all([
     getResponderChatMessages(100),
     getRespondersDirectory(req.user.id),
@@ -530,8 +534,8 @@ app.get('/api/responder-chat', auth, role('responder'), wrap(async (req, res) =>
   res.json({ messages, ...directory });
 }));
 
-// Post a group chat message or backup assistance request to all authorized responders
-app.post('/api/responder-chat', auth, role('responder'), wrap(async (req, res) => {
+// Post a group chat message or backup assistance request to responders and Admin
+app.post('/api/responder-chat', auth, role('responder', 'admin'), wrap(async (req, res) => {
   const cleanMsg = String(req.body?.message || '').trim().slice(0, 600);
   const messageType = req.body?.messageType === 'backup_request' ? 'backup_request' : 'text';
   const reportId = req.body?.reportId ? Number(req.body.reportId) : null;
@@ -557,9 +561,12 @@ app.post('/api/responder-chat', auth, role('responder'), wrap(async (req, res) =
       ? `Requesting immediate responder backup at ${backupLocation || 'scene'} for Case #${linkedReport.id}.`
       : `Requesting immediate responder backup at ${backupLocation || 'campus scene'}.`);
 
+  const senderDisplayName = req.user.role === 'admin' ? ADMIN_GC_NICKNAME : req.user.name;
+
   const chatMessage = await saveResponderChatMessage({
     senderId: req.user.id,
-    senderName: req.user.name,
+    senderName: senderDisplayName,
+    senderRole: req.user.role,
     message: finalMessage,
     messageType,
     reportId: linkedReport ? linkedReport.id : null,
@@ -572,7 +579,7 @@ app.post('/api/responder-chat', auth, role('responder'), wrap(async (req, res) =
     const backupReq = {
       id: chatMessage.id || Date.now(),
       requestedById: req.user.id,
-      requestedByName: req.user.name,
+      requestedByName: senderDisplayName,
       supportType: 'Backup Assistance',
       urgency,
       location: backupLocation || 'Reported Emergency Location',
@@ -593,8 +600,8 @@ app.post('/api/responder-chat', auth, role('responder'), wrap(async (req, res) =
     io.to('responders').emit('backup:request', { report: updatedReport, backupRequest: backupReq });
   }
 
-  // Real-time broadcast strictly to authorized responders
-  io.to('responders').emit('gc:message', chatMessage);
+  // Real-time broadcast to authorized staff (responders + admin)
+  io.to('staff').emit('gc:message', chatMessage);
 
   // Send push notification to other approved responders
   try {
@@ -605,8 +612,8 @@ app.post('/api/responder-chat', auth, role('responder'), wrap(async (req, res) =
       const pushMsgs = targets.map((r) => ({
         to: r.push_token,
         title: isBackup
-          ? `BACKUP NEEDED (${urgency}) — ${req.user.name}`
-          : `Responder Group Chat — ${req.user.name}`,
+          ? `BACKUP NEEDED (${urgency}) — ${senderDisplayName}`
+          : `Responder Group Chat — ${senderDisplayName}`,
         body: isBackup && backupLocation ? `${backupLocation}: ${finalMessage}` : finalMessage,
         sound: isBackup ? 'emergency_alarm.mp3' : 'default',
         priority: isBackup ? 'high' : 'normal',
@@ -667,6 +674,7 @@ app.post('/api/reports/:id/backup-respond', auth, role('responder'), wrap(async 
   const confirmChatMsg = await saveResponderChatMessage({
     senderId: req.user.id,
     senderName: req.user.name,
+    senderRole: req.user.role,
     message: `I am responding as backup for Case #${current.id} (${loc}). On my way!`,
     messageType: 'text',
     reportId: current.id,
@@ -674,7 +682,7 @@ app.post('/api/reports/:id/backup-respond', auth, role('responder'), wrap(async 
   });
 
   const latestReq = nextRequests[nextRequests.length - 1] || null;
-  io.to('responders').emit('gc:message', confirmChatMsg);
+  io.to('staff').emit('gc:message', confirmChatMsg);
   io.to('staff').emit('report:update', report);
   io.to('responders').emit('backup:accepted', {
     report,
@@ -801,6 +809,7 @@ function getPresenceSummary() {
   let activeStudents = 0;
   let activeAdmins = 0;
   const onlineResponders = [];
+  const onlineAdmins = [];
 
   for (const [, data] of activeSockets.entries()) {
     if (data.sockets && data.sockets.size > 0) {
@@ -811,6 +820,7 @@ function getPresenceSummary() {
         activeStudents++;
       } else if (data.user.role === 'admin') {
         activeAdmins++;
+        onlineAdmins.push({ id: data.user.id, name: ADMIN_GC_NICKNAME, avatar: data.user.avatar });
       }
     }
   }
@@ -822,6 +832,7 @@ function getPresenceSummary() {
     activeAdmins,
     activeUsers,
     onlineResponders,
+    onlineAdmins,
     timestamp: new Date().toISOString(),
   };
 }

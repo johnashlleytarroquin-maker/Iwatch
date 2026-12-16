@@ -181,10 +181,10 @@ export async function presentEmergencyNotification(report, user) {
 }
 
 /**
- * Present a local notification when an authorized responder posts a Group Chat message or Backup Request.
+ * Present a local notification when an authorized responder or Admin posts a Group Chat message or Backup Request.
  */
 export async function presentGcNotification(chatMsg, user) {
-  if (!user || user.role !== 'responder' || !chatMsg) return;
+  if (!user || (user.role !== 'responder' && user.role !== 'admin') || !chatMsg) return;
   if (chatMsg.senderId === user.id) return;
 
   try {
