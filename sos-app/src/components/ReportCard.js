@@ -2,12 +2,14 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar, Badge, Card, TypeIcon } from '../ui';
-import { C, SHADOWS, STATUS, reportClassificationInfo, timeAgo } from '../theme';
+import { C, SHADOWS, STATUS, cleanLocationLabel, reportClassificationInfo, timeAgo } from '../theme';
 
 export default function ReportCard({ report, onPress, showStudent = true }) {
   const t = reportClassificationInfo(report);
   const st = STATUS[report.status] || STATUS.open;
   const isUrgent = report.status === 'open';
+  const ago = timeAgo(report.createdAt);
+  const cleanLoc = cleanLocationLabel(report, 'Campus Location');
 
   return (
     <Card
@@ -29,7 +31,8 @@ export default function ReportCard({ report, onPress, showStudent = true }) {
             {isUrgent && <View style={s.urgentDot} />}
           </View>
           <Text style={s.sub} numberOfLines={1}>
-            Case #{report.id} • {timeAgo(report.createdAt)}
+            Case #{report.id}
+            {ago ? ` • ${ago}` : ''}
             {t.isPending ? ' • Pending Classification' : ''}
           </Text>
         </View>
@@ -37,11 +40,11 @@ export default function ReportCard({ report, onPress, showStudent = true }) {
         <Badge text={st.short} color={st.color} bg={st.bg} size="sm" />
       </View>
 
-      {/* Location row */}
+      {/* Clean Location row */}
       <View style={s.locationRow}>
         <Ionicons name="location-sharp" size={15} color={C.red} style={{ marginRight: 6 }} />
         <Text style={s.locationText} numberOfLines={1}>
-          {report.locationText || (report.lat != null ? 'GPS Coordinates Shared' : 'No location specified')}
+          {cleanLoc}
         </Text>
       </View>
 

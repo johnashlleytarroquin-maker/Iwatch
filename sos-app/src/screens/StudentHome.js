@@ -30,7 +30,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { CAMPUS_CONFIG, EMERGENCY_NUMBER } from '../config';
 import { Avatar, Badge, Btn, Card, FadeSlideView, Field, Header, TabBar, TOP, TypeIcon } from '../ui';
-import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo, timeAgo, typeInfo } from '../theme';
+import { ACTIVE, C, SHADOWS, STATUS, TYPES, cleanLocationLabel, fmtTime, reportClassificationInfo, timeAgo, typeInfo } from '../theme';
 import { fetchLiveWeather, generateHazardAnalysis, getAiSafetyAdvice } from '../services/weatherAi';
 import { checkCampusGeofence } from '../services/geofence';
 import { smoothLayout, useKeyboard, useResponsive } from '../responsive';
@@ -923,8 +923,8 @@ function WeatherAdvisorView({ weather, analysis, loading, onRefresh, onTriggerSo
             ))}
           </View>
 
-          {/* Section: What Students Should Prepare */}
-          <Text style={[s.sectionTitle, { marginTop: 24 }]}>WHAT STUDENTS SHOULD PREPARE</Text>
+          {/* Section: What Users Should Prepare */}
+          <Text style={[s.sectionTitle, { marginTop: 24 }]}>WHAT USERS SHOULD PREPARE</Text>
           <Text style={s.sectionSub}>Recommended safety protocols for classes and outdoor campus traversal</Text>
 
           <View style={{ gap: 8, marginTop: 10 }}>
@@ -1382,12 +1382,7 @@ function ActiveIncidentCard({ report, onCancel, onConfirmLocation }) {
                 </TouchableOpacity>
               ) : null}
             </View>
-            <Text style={s.activeLocText}>{report.locationText || 'GPS Coordinates Shared'}</Text>
-            {report.lat ? (
-              <Text style={s.coordsText}>
-                LAT: {report.lat.toFixed(5)}, LNG: {report.lng.toFixed(5)}
-              </Text>
-            ) : null}
+            <Text style={s.activeLocText}>{cleanLocationLabel(report)}</Text>
           </View>
         </View>
 

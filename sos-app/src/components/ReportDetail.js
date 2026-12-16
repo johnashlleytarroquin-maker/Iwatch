@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { Avatar, Badge, Btn, Card, Header, TypeIcon } from '../ui';
-import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo } from '../theme';
+import { ACTIVE, C, SHADOWS, STATUS, TYPES, cleanLocationLabel, fmtTime, reportClassificationInfo } from '../theme';
 import { useResponsive } from '../responsive';
 
 const ORDER = ['open', 'acknowledged', 'on_the_way'];
@@ -132,27 +132,20 @@ export default function ReportDetail({
             </View>
           </View>
 
-          {/* Confirmed Location (shown only when student confirmed a specific location; no GPS coordinates/map) */}
+          {/* Confirmed Location (clean location label, no GPS coordinates or geofence distance tags) */}
           {(() => {
-            const locText = String(report.locationText || '').trim();
-            const confirmedLoc =
-              report.confirmedLocation ||
-              (locText && !locText.startsWith('[') && locText !== 'GPS Coordinates' ? locText : '');
+            const confirmedLoc = cleanLocationLabel(report, '');
             if (!confirmedLoc) return null;
             return (
               <>
-                <Text style={s.sectionHeader}>CONFIRMED LOCATION</Text>
+                <Text style={s.sectionHeader}>EMERGENCY LOCATION</Text>
                 <Card style={s.card}>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <View style={s.cardIcon}>
                       <Ionicons name="location" size={20} color={C.red} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.locTitle}>
-                        {report.locationMode === 'different'
-                          ? 'EMERGENCY SITE (DIFFERENT FROM CALLER GPS)'
-                          : 'CONFIRMED EMERGENCY LOCATION'}
-                      </Text>
+                      <Text style={s.locTitle}>REPORTED LOCATION</Text>
                       <Text style={s.locText}>{confirmedLoc}</Text>
                     </View>
                   </View>
@@ -161,10 +154,10 @@ export default function ReportDetail({
             );
           })()}
 
-          {/* Student Profile Section */}
+          {/* Reporter Profile Section */}
           {showStudent ? (
             <>
-              <Text style={s.sectionHeader}>REPORTED BY (STUDENT)</Text>
+              <Text style={s.sectionHeader}>REPORTED BY (USER)</Text>
               <Card style={s.card}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                   <Avatar
@@ -177,7 +170,7 @@ export default function ReportDetail({
                   <View style={{ flex: 1 }}>
                     <Text style={s.studentName}>{report.studentName}</Text>
                     <Text style={s.studentMeta}>
-                      {report.studentIdNumber ? `ID: ${report.studentIdNumber}` : 'Student'}
+                      {report.studentIdNumber ? `ID: ${report.studentIdNumber}` : 'User'}
                     </Text>
                   </View>
                 </View>

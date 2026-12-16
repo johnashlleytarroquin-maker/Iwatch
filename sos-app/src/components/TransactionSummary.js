@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar, Badge, Card, Chip, Empty, TypeIcon } from '../ui';
-import { ACTIVE, C, SHADOWS, STATUS, fmtTime, reportClassificationInfo, timeAgo } from '../theme';
+import { ACTIVE, C, SHADOWS, STATUS, cleanLocationLabel, fmtTime, reportClassificationInfo, timeAgo } from '../theme';
 import { useResponsive } from '../responsive';
 
 const STAGES = [
@@ -160,9 +160,12 @@ export default function TransactionSummary({
           const st = STATUS[r.status] || STATUS.open;
           const stageIdx = getStageIndex(r.status);
           const isCancelled = r.status === 'cancelled';
-          const hasGps = r.lat != null && r.lng != null;
           const translatedMsg = r.translatedText || r.note;
           const originalMsg = r.originalText;
+          const locLabel = cleanLocationLabel(r);
+          const createdFormatted = fmtTime(r.createdAt);
+          const ago = timeAgo(r.createdAt);
+          const statusTimestamp = fmtTime(r.resolvedAt || r.updatedAt || r.createdAt);
 
           return (
             <Card
@@ -178,10 +181,12 @@ export default function TransactionSummary({
                 <View style={[s.typeIconBox, { backgroundColor: t.bg }]}>
                   <TypeIcon typeKey={t.isPending ? 'other' : r.type} size={22} color={t.color} />
                 </View>
-                <View style={{ flex: 1, marginRight: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
                   <Text style={s.txTitle}>{t.label}</Text>
-                  <Text style={s.txMeta}>
-                    Case #{r.id} • {fmtTime(r.createdAt)} ({timeAgo(r.createdAt)})
+                  <Text style={s.txMeta} numberOfLines={1}>
+                    Case #{r.id}
+                    {createdFormatted ? ` • ${createdFormatted}` : ''}
+                    {ago ? ` (${ago})` : ''}
                   </Text>
                 </View>
                 <Badge text={st.short} color={st.color} bg={st.bg} size="sm" />
@@ -245,20 +250,12 @@ export default function TransactionSummary({
 
               {/* Detailed Breakdown Table */}
               <View style={s.detailsBox}>
-                {/* Location & GPS */}
+                {/* Clean Location */}
                 <View style={s.detailRow}>
                   <Ionicons name="location-sharp" size={15} color={C.red} style={s.detailIcon} />
                   <View style={{ flex: 1 }}>
-                    <Text style={s.detailLabel}>LOCATION &amp; GEOFENCE</Text>
-                    <Text style={s.detailValue}>
-                      {r.locationText || (hasGps ? 'GPS Coordinates Shared' : 'No location entered')}
-                    </Text>
-                    {hasGps ? (
-                      <Text style={s.detailSub}>
-                        GPS: {Number(r.lat).toFixed(5)}, {Number(r.lng).toFixed(5)}
-                        {r.isOffCampus ? ' • Off-Campus (911 Fallback)' : ' • SNSU Campus Verified'}
-                      </Text>
-                    ) : null}
+                    <Text style={s.detailLabel}>LOCATION</Text>
+                    <Text style={s.detailValue}>{locLabel}</Text>
                   </View>
                 </View>
 
@@ -346,14 +343,14 @@ export default function TransactionSummary({
                   </View>
                 ) : null}
 
-                {/* Status Description & Last Updated */}
+                {/* Status Description & Complete Date/Time */}
                 <View style={[s.detailRow, { marginBottom: 0 }]}>
                   <Ionicons name="time-outline" size={15} color={st.color} style={s.detailIcon} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.detailLabel}>STATUS DETAILS</Text>
                     <Text style={[s.detailValue, { color: st.color }]}>{st.label}</Text>
-                    {r.updatedAt ? (
-                      <Text style={s.detailSub}>Last updated: {fmtTime(r.updatedAt)}</Text>
+                    {statusTimestamp ? (
+                      <Text style={s.detailSub}>{statusTimestamp}</Text>
                     ) : null}
                   </View>
                 </View>
@@ -361,7 +358,7 @@ export default function TransactionSummary({
 
               {onSelectReport ? (
                 <View style={s.cardFooter}>
-                  <Text style={s.footerActionText}>Tap to view full audit timeline</Text>
+                  <Text style={s.footerActionText}>Tap to view incident details</Text>
                   <Ionicons name="chevron-forward" size={14} color={C.forest} />
                 </View>
               ) : null}

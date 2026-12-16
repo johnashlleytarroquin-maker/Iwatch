@@ -20,7 +20,7 @@ import { useAuth } from '../auth';
 import { useReports } from '../useReports';
 import { useResponsive, useKeyboard } from '../responsive';
 import { Avatar, Badge, Btn, Card, Chip, Empty, FadeSlideView, Field, Header, TabBar } from '../ui';
-import { ACTIVE, C, SHADOWS, fmtTime, timeAgo } from '../theme';
+import { ACTIVE, C, SHADOWS, fmtTime, roleDisplay, timeAgo } from '../theme';
 import AlertModal from '../components/AlertModal';
 import ReportDetail from '../components/ReportDetail';
 import ReportList, { sortActive } from '../components/ReportList';
@@ -86,8 +86,8 @@ export default function AdminHome() {
             style={s.signOutBtn}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Ionicons name="log-out-outline" size={16} color={C.sub} style={{ marginRight: 4 }} />
-            <Text style={{ color: C.sub, fontWeight: '700', fontSize: 13 }}>Sign out</Text>
+            <Ionicons name="log-out-outline" size={16} color={C.redDark} style={{ marginRight: 5 }} />
+            <Text style={{ color: C.redDark, fontWeight: '800', fontSize: 12.5 }}>Sign out</Text>
           </TouchableOpacity>
         }
       />
@@ -171,31 +171,47 @@ function Overview({ stats, onOpenRegister }) {
   const { width } = useResponsive();
   const colWidth = width < 400 ? '50%' : '33.33%';
   const tiles = [
-    { label: 'Active Now', value: stats?.activeReports ?? 0, color: C.red, bg: C.redBg, icon: 'warning-outline' },
-    { label: 'Active Responders', value: stats?.responders ?? 0, color: C.forest, bg: C.forestBg, icon: 'shield-checkmark' },
+    { label: 'Active Dispatches', value: stats?.activeReports ?? 0, color: C.red, bg: C.redBg, icon: 'warning-outline' },
+    { label: 'Online Responders', value: stats?.responders ?? 0, color: C.forest, bg: C.forestBg, icon: 'shield-checkmark' },
     { label: 'Active Users', value: stats?.activeUsers ?? 0, color: C.goldDark, bg: C.goldBg, icon: 'pulse' },
     { label: 'Reports Today', value: stats?.reportsToday ?? 0, color: C.forest, bg: C.forestBg, icon: 'today-outline' },
     { label: 'Pending Approval', value: stats?.pendingResponders ?? 0, color: C.goldDark, bg: C.goldBg, icon: 'hourglass-outline' },
-    { label: 'Enrolled Total', value: (stats?.totalStudents || 0) + (stats?.totalResponders || 0), color: C.sub, bg: C.cardSubtle, icon: 'people-outline' },
+    { label: 'Registered Accounts', value: (stats?.totalStudents || 0) + (stats?.totalResponders || 0), color: C.sub, bg: C.cardSubtle, icon: 'people-outline' },
   ];
 
   return (
     <View style={{ marginBottom: 10 }}>
+      <View style={s.overviewHeroBanner}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.overviewHeroEyebrow}>SYSTEM OPERATIONS</Text>
+          <Text style={s.overviewHeroTitle}>Campus Safety Command</Text>
+          <Text style={s.overviewHeroSub}>
+            Monitor live dispatches, approve personnel, and manage user accounts.
+          </Text>
+        </View>
+        <View style={s.overviewHeroIcon}>
+          <MaterialCommunityIcons name="shield-account" size={26} color={C.gold} />
+        </View>
+      </View>
+
       <View style={s.statsGrid}>
         {tiles.map((t) => (
           <View key={t.label} style={[s.statCol, { width: colWidth }]}>
             <View style={s.statCard}>
-              <View style={[s.statIconCircle, { backgroundColor: t.bg }]}>
-                <Ionicons name={t.icon} size={18} color={t.color} />
+              <View style={s.statTopRow}>
+                <View style={[s.statIconCircle, { backgroundColor: t.bg }]}>
+                  <Ionicons name={t.icon} size={17} color={t.color} />
+                </View>
+                <Text style={[s.statNumber, { color: t.color }]}>
+                  {stats ? t.value : '–'}
+                </Text>
               </View>
-              <Text style={[s.statNumber, { color: t.color }]}>
-                {stats ? t.value : '–'}
-              </Text>
               <Text style={s.statLabel} numberOfLines={1}>{t.label}</Text>
             </View>
           </View>
         ))}
       </View>
+
       <TouchableOpacity
         activeOpacity={0.85}
         onPress={onOpenRegister}
@@ -210,7 +226,9 @@ function Overview({ stats, onOpenRegister }) {
             Create responder account (pending until approved)
           </Text>
         </View>
-        <Ionicons name="chevron-forward" size={18} color={C.forest} />
+        <View style={s.registerArrowPill}>
+          <Ionicons name="arrow-forward" size={15} color={C.forest} />
+        </View>
       </TouchableOpacity>
       <Text style={s.sectionHeader}>LIVE EMERGENCY DISPATCHES</Text>
     </View>
@@ -267,13 +285,22 @@ function Approvals({ onChanged, onOpenRegister, refreshTrigger = 0 }) {
       contentContainerStyle={{ padding: 16, paddingBottom: 36 }}
       refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={C.blue} />}
       ListHeaderComponent={
-        <Btn
-          title="+ REGISTER RESPONDER PERSONNEL"
-          onPress={onOpenRegister}
-          color={C.forest}
-          icon={<Ionicons name="person-add" size={17} color="#fff" />}
-          style={{ marginBottom: 14 }}
-        />
+        <View style={{ marginBottom: 14 }}>
+          <View style={s.tabIntroCard}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.tabIntroTitle}>Pending Responder Approvals</Text>
+              <Text style={s.tabIntroSub}>
+                Review and approve authorized personnel before granting Responder Dashboard access.
+              </Text>
+            </View>
+          </View>
+          <Btn
+            title="+ REGISTER RESPONDER PERSONNEL"
+            onPress={onOpenRegister}
+            color={C.forest}
+            icon={<Ionicons name="person-add" size={17} color="#fff" />}
+          />
+        </View>
       }
       ListEmptyComponent={
         loading ? (
@@ -284,22 +311,31 @@ function Approvals({ onChanged, onOpenRegister, refreshTrigger = 0 }) {
       }
       renderItem={({ item: u }) => (
         <Card style={s.approvalCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-            <Avatar uri={u.avatar} name={u.name} size="sm" style={{ marginRight: 10 }} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+            <Avatar uri={u.avatar} name={u.name} size="md" style={{ marginRight: 10 }} />
             <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
               <Text style={s.userName} numberOfLines={1}>{u.name}</Text>
-              <Text style={s.userEmail} numberOfLines={1}>{formatHandle(u)}</Text>
+              <Text style={s.userEmail} numberOfLines={1}>
+                {roleDisplay(u.role, true)} • {formatHandle(u)}
+              </Text>
             </View>
             <Badge text="PENDING" color={C.amberDark} bg={C.amberBg} size="sm" />
           </View>
 
-          <View style={s.metaRow}>
-            <Ionicons name="shield-outline" size={14} color={C.sub} style={{ marginRight: 4 }} />
-            <Text style={[s.metaText, { flex: 1 }]}>
-              Role: {u.role.toUpperCase()} • Awaiting Official Responder Approval
-            </Text>
+          <View style={s.accountMetaBox}>
+            <View style={s.metaRow}>
+              <Ionicons name="shield-outline" size={14} color={C.forest} style={{ marginRight: 6 }} />
+              <Text style={[s.metaText, { flex: 1 }]}>
+                Awaiting Official Responder Verification
+              </Text>
+            </View>
+            {fmtTime(u.createdAt) ? (
+              <View style={[s.metaRow, { marginTop: 4 }]}>
+                <Ionicons name="calendar-outline" size={13} color={C.muted} style={{ marginRight: 6 }} />
+                <Text style={s.timeAgoText}>Registered {fmtTime(u.createdAt)}</Text>
+              </View>
+            ) : null}
           </View>
-          <Text style={s.timeAgoText}>Registered {timeAgo(u.createdAt)}</Text>
 
           <View style={{ flexDirection: 'row', marginTop: 12, gap: 8 }}>
             <Btn
@@ -389,13 +425,13 @@ function Accounts({ onChanged, onOpenRegister }) {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ padding: 16, paddingBottom: 6 }}>
+      <View style={s.filterPanel}>
         <View style={s.searchBar}>
           <Ionicons name="search" size={18} color={C.muted} style={{ marginRight: 8 }} />
           <TextInput
             value={q}
             onChangeText={setQ}
-            placeholder="Search by name, email or ID number"
+            placeholder="Search by name, username, or phone"
             placeholderTextColor={C.muted}
             autoCapitalize="none"
             style={s.searchInput}
@@ -407,20 +443,19 @@ function Accounts({ onChanged, onOpenRegister }) {
           ) : null}
         </View>
 
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 4 }}>
-          <Chip label="All Accounts" selected={role === ''} onPress={() => setRole('')} />
-          <Chip label="Students" selected={role === 'student'} onPress={() => setRole('student')} />
-          <Chip label="Responders" selected={role === 'responder'} onPress={() => setRole('responder')} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 2 }}>
+          <Chip label="All Accounts" selected={role === ''} onPress={() => setRole('')} color={C.forest} />
+          <Chip label="Users" selected={role === 'student'} onPress={() => setRole('student')} color={C.forest} />
+          <Chip label="Responders" selected={role === 'responder'} onPress={() => setRole('responder')} color={C.forest} />
         </View>
         {onOpenRegister ? (
           <Btn
             title="+ Register Responder Personnel"
             onPress={onOpenRegister}
             small
-            outline
             color={C.forest}
-            icon={<Ionicons name="person-add-outline" size={15} color={C.forest} />}
-            style={{ marginTop: 4, marginBottom: 4 }}
+            icon={<Ionicons name="person-add-outline" size={15} color="#fff" />}
+            style={{ marginTop: 2 }}
           />
         ) : null}
       </View>
@@ -428,7 +463,7 @@ function Accounts({ onChanged, onOpenRegister }) {
       <FlatList
         data={users}
         keyExtractor={(u) => String(u.id)}
-        contentContainerStyle={{ padding: 16, paddingTop: 4, paddingBottom: 36 }}
+        contentContainerStyle={{ padding: 16, paddingTop: 12, paddingBottom: 36 }}
         refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={C.blue} />}
         ListEmptyComponent={
           loading ? (
@@ -437,59 +472,89 @@ function Accounts({ onChanged, onOpenRegister }) {
             <Empty icon="people-outline" text="No accounts match filter criteria." />
           )
         }
-        renderItem={({ item: u }) => (
-          <Card style={s.accountCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-              <Avatar uri={u.avatar} name={u.name} size="sm" style={{ marginRight: 10 }} />
-              <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Text style={[s.userName, { flexShrink: 1 }]} numberOfLines={1}>{u.name}</Text>
-                  {u.isOnline && (
-                    <View style={s.onlinePill}>
-                      <View style={s.onlineDotSmall} />
-                      <Text style={s.onlinePillText}>ONLINE</Text>
+        renderItem={({ item: u }) => {
+          const roleText = roleDisplay(u.role, true);
+          const joinedStr = fmtTime(u.createdAt);
+          return (
+            <Card style={s.accountCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+                <Avatar uri={u.avatar} name={u.name} size="md" style={{ marginRight: 10 }} />
+                <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <Text style={[s.userName, { flexShrink: 1 }]} numberOfLines={1}>{u.name}</Text>
+                    {u.isOnline && (
+                      <View style={s.onlinePill}>
+                        <View style={s.onlineDotSmall} />
+                        <Text style={s.onlinePillText}>ONLINE</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3, gap: 6 }}>
+                    <View
+                      style={[
+                        s.roleTag,
+                        u.role === 'responder'
+                          ? { backgroundColor: '#DBEAFE', borderColor: '#BFDBFE' }
+                          : { backgroundColor: C.forestBg, borderColor: C.forestBorder },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          s.roleTagText,
+                          u.role === 'responder' ? { color: '#1D4ED8' } : { color: C.forest },
+                        ]}
+                      >
+                        {roleText}
+                      </Text>
                     </View>
+                    <Text style={[s.userEmail, { marginTop: 0, flexShrink: 1 }]} numberOfLines={1}>
+                      {formatHandle(u)}
+                    </Text>
+                  </View>
+                </View>
+                <Badge text={u.status.toUpperCase()} color={STATUS_COLOR[u.status] || C.gray} size="sm" />
+              </View>
+
+              <View style={s.accountMetaBox}>
+                {u.phone ? (
+                  <View style={s.metaRow}>
+                    <Ionicons name="call-outline" size={13} color={C.sub} style={{ marginRight: 6 }} />
+                    <Text style={s.metaText}>{u.phone}</Text>
+                  </View>
+                ) : null}
+                <View style={[s.metaRow, u.phone ? { marginTop: 4 } : { marginTop: 0 }]}>
+                  <Ionicons name="calendar-outline" size={13} color={C.muted} style={{ marginRight: 6 }} />
+                  <Text style={s.metaText}>
+                    Joined {joinedStr || 'Recently'}
+                  </Text>
+                </View>
+              </View>
+
+              {u.role !== 'admin' && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                  {u.status === 'approved' && (
+                    <>
+                      <Btn title="Disable" small outline color={C.red} onPress={() => confirmDisable(u)} style={{ flex: 1 }} />
+                      <Btn title="Reset Password" small outline color={C.forest} onPress={() => setResetFor(u)} style={{ flex: 1 }} />
+                    </>
+                  )}
+                  {u.status === 'disabled' && (
+                    <Btn title="Re-enable Account" small color={C.green} onPress={() => setStatus(u, 'approved')} style={{ flex: 1 }} />
+                  )}
+                  {u.status === 'pending' && (
+                    <>
+                      <Btn title="Approve" small color={C.green} onPress={() => setStatus(u, 'approved')} style={{ flex: 1 }} />
+                      <Btn title="Reject" small outline color={C.red} onPress={() => setStatus(u, 'rejected')} style={{ flex: 1 }} />
+                    </>
+                  )}
+                  {u.status === 'rejected' && (
+                    <Btn title="Approve Anyway" small color={C.green} onPress={() => setStatus(u, 'approved')} style={{ flex: 1 }} />
                   )}
                 </View>
-                <Text style={s.userEmail} numberOfLines={1}>
-                  {u.role.toUpperCase()} • {formatHandle(u)}
-                </Text>
-              </View>
-              <Badge text={u.status.toUpperCase()} color={STATUS_COLOR[u.status] || C.gray} />
-            </View>
-
-            <View style={s.metaRow}>
-              <Ionicons name="information-circle-outline" size={14} color={C.sub} style={{ marginRight: 4 }} />
-              <Text style={[s.metaText, { flex: 1 }]}>
-                {u.idNumber ? `ID: ${u.idNumber}` : 'No ID'}
-                {u.phone ? ` • ${u.phone}` : ''} • Joined {fmtTime(u.createdAt)}
-              </Text>
-            </View>
-
-            {u.role !== 'admin' && (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, borderTopWidth: 1, borderTopColor: C.borderLight, paddingTop: 10 }}>
-                {u.status === 'approved' && (
-                  <>
-                    <Btn title="Disable" small outline color={C.red} onPress={() => confirmDisable(u)} />
-                    <Btn title="Reset Password" small outline color={C.blue} onPress={() => setResetFor(u)} />
-                  </>
-                )}
-                {u.status === 'disabled' && (
-                  <Btn title="Re-enable Account" small color={C.green} onPress={() => setStatus(u, 'approved')} />
-                )}
-                {u.status === 'pending' && (
-                  <>
-                    <Btn title="Approve" small color={C.green} onPress={() => setStatus(u, 'approved')} />
-                    <Btn title="Reject" small outline color={C.red} onPress={() => setStatus(u, 'rejected')} />
-                  </>
-                )}
-                {u.status === 'rejected' && (
-                  <Btn title="Approve Anyway" small color={C.green} onPress={() => setStatus(u, 'approved')} />
-                )}
-              </View>
-            )}
-          </Card>
-        )}
+              )}
+            </Card>
+          );
+        }}
       />
 
       {/* Password Reset Modal */}
@@ -537,34 +602,85 @@ function Accounts({ onChanged, onOpenRegister }) {
   );
 }
 
-// ----------------------------------------------------------------- History
+// ----------------------------------------------------------------- History (Audit Log)
 const REPORT_VERB = {
-  created: 'sent SOS alert',
+  created: 'triggered SOS alert',
   acknowledged: 'acknowledged incident',
-  on_the_way: 'is on the way to',
+  on_the_way: 'is en route to',
   resolved: 'resolved & closed',
   cancelled: 'cancelled alert for',
+  location_confirmed: 'confirmed emergency location for',
+  backup_requested: 'requested backup assistance for',
+  backup_accepted: 'responded as backup for',
 };
 
 const USER_TEXT = {
-  register: (who) => `${who} registered new account`,
+  register: (who) => `${who} registered a new account`,
   responder_registered: (who, d) => `${who} registered responder ${d}`,
   approved: (who, d) => `${who} approved ${d}`,
   enabled: (who, d) => `${who} re-enabled ${d}`,
   rejected: (who, d) => `${who} rejected ${d}`,
   disabled: (who, d) => `${who} disabled ${d}`,
   password_reset: (who, d) => `${who} reset password for ${d}`,
-  seed_admin: () => 'System seed: default admin initialized',
+  profile_update: (who) => `${who} updated profile information`,
+  seed_admin: () => 'System initialized default administrator account',
 };
 
-function describe(h) {
+function sanitizeLogText(txt) {
+  return String(txt || '')
+    .replace(/\(student\)/gi, '(user)')
+    .replace(/\[SNSU Campus:[^\]]*\]/gi, '')
+    .replace(/\[Off-Campus:[^\]]*\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatAuditEvent(h) {
   const who = h.actorName || 'System';
+
+  if (h.targetType === 'responder_gc') {
+    let payload = {};
+    try {
+      payload = JSON.parse(h.details || '{}');
+    } catch {}
+    const isBackup = h.action === 'gc_backup_request';
+    return {
+      title: isBackup
+        ? `${who} sent a Backup Request in Group Chat`
+        : `${who} posted in Responder Group Chat`,
+      detail: payload.message || (payload.backupLocation ? `Location: ${payload.backupLocation}` : ''),
+      category: 'GROUP CHAT',
+      icon: isBackup ? 'megaphone' : 'chatbubbles',
+      color: isBackup ? C.red : C.forest,
+      bg: isBackup ? C.redBg : C.forestBg,
+    };
+  }
+
   if (h.targetType === 'report') {
     const verb = REPORT_VERB[h.action] || h.action;
-    return `${who} ${verb} Case #${h.targetId}`;
+    const isUrgent = h.action === 'created' || h.action === 'backup_requested';
+    const isDone = h.action === 'resolved';
+    return {
+      title: `${who} ${verb} Case #${h.targetId}`,
+      detail: sanitizeLogText(h.details),
+      category: 'INCIDENT',
+      icon: isDone ? 'checkmark-circle' : isUrgent ? 'warning' : 'shield-checkmark',
+      color: isDone ? C.green : isUrgent ? C.red : '#2563EB',
+      bg: isDone ? C.greenBg : isUrgent ? C.redBg : '#EFF6FF',
+    };
   }
+
   const fn = USER_TEXT[h.action];
-  return fn ? fn(who, h.details) : `${who}: ${h.action}`;
+  const title = fn ? fn(who, sanitizeLogText(h.details)) : `${who}: ${sanitizeLogText(h.action)}`;
+  const isDanger = h.action === 'rejected' || h.action === 'disabled';
+  return {
+    title,
+    detail: '',
+    category: 'ACCOUNT',
+    icon: isDanger ? 'close-circle' : 'person-circle',
+    color: isDanger ? C.red : C.forest,
+    bg: isDanger ? C.redBg : C.forestBg,
+  };
 }
 
 function History() {
@@ -574,8 +690,15 @@ function History() {
 
   const load = useCallback(async () => {
     try {
-      const { history } = await api.get(`/api/admin/history?limit=200${type ? `&type=${type}` : ''}`);
-      setRows(history);
+      const apiType = type === 'user' || type === 'report' ? type : '';
+      const { history } = await api.get(`/api/admin/history?limit=200${apiType ? `&type=${apiType}` : ''}`);
+      const cleaned = (history || []).filter((h) => {
+        if (h.targetType === 'username' || h.targetType === 'report_meta') return false;
+        if (h.action === 'user_profile_meta' || h.action === 'report_meta_update') return false;
+        if (type === 'responder_gc') return h.targetType === 'responder_gc';
+        return true;
+      });
+      setRows(cleaned);
     } catch {
       // ignore
     } finally {
@@ -590,15 +713,16 @@ function History() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', padding: 16, paddingBottom: 6 }}>
-        <Chip label="All Logs" selected={type === ''} onPress={() => setType('')} />
-        <Chip label="User Accounts" selected={type === 'user'} onPress={() => setType('user')} />
-        <Chip label="Incidents" selected={type === 'report'} onPress={() => setType('report')} />
+      <View style={s.auditFilterBar}>
+        <Chip label="All Logs" selected={type === ''} onPress={() => setType('')} color={C.forest} />
+        <Chip label="Users" selected={type === 'user'} onPress={() => setType('user')} color={C.forest} />
+        <Chip label="Incidents" selected={type === 'report'} onPress={() => setType('report')} color={C.forest} />
+        <Chip label="Group Chat" selected={type === 'responder_gc'} onPress={() => setType('responder_gc')} color={C.forest} />
       </View>
       <FlatList
         data={rows}
         keyExtractor={(h) => String(h.id)}
-        contentContainerStyle={{ padding: 16, paddingTop: 4, paddingBottom: 36 }}
+        contentContainerStyle={{ padding: 16, paddingTop: 12, paddingBottom: 36 }}
         refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={C.blue} />}
         ListEmptyComponent={
           loading ? (
@@ -607,18 +731,31 @@ function History() {
             <Empty icon="time-outline" text="No audit history recorded." />
           )
         }
-        renderItem={({ item: h }) => (
-          <View style={s.historyRow}>
-            <View style={s.historyDot} />
-            <View style={{ flex: 1 }}>
-              <Text style={s.historyDesc}>{describe(h)}</Text>
-              {h.targetType === 'report' && h.details ? (
-                <Text style={s.historyDetails}>{h.details}</Text>
-              ) : null}
-              <Text style={s.historyTime}>{fmtTime(h.createdAt)}</Text>
-            </View>
-          </View>
-        )}
+        renderItem={({ item: h }) => {
+          const ev = formatAuditEvent(h);
+          const ts = fmtTime(h.createdAt);
+          return (
+            <Card style={s.historyCard}>
+              <View style={s.historyRowInner}>
+                <View style={[s.historyIconCircle, { backgroundColor: ev.bg }]}>
+                  <Ionicons name={ev.icon} size={18} color={ev.color} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={s.historyTopRow}>
+                    <View style={[s.historyCatPill, { backgroundColor: ev.bg }]}>
+                      <Text style={[s.historyCatText, { color: ev.color }]}>{ev.category}</Text>
+                    </View>
+                    {ts ? <Text style={s.historyTime}>{ts}</Text> : null}
+                  </View>
+                  <Text style={s.historyDesc}>{ev.title}</Text>
+                  {ev.detail ? (
+                    <Text style={s.historyDetails}>{ev.detail}</Text>
+                  ) : null}
+                </View>
+              </View>
+            </Card>
+          );
+        }}
       />
     </View>
   );
@@ -817,10 +954,86 @@ const s = StyleSheet.create({
   signOutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: C.cardSubtle,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+    borderRadius: 10,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  overviewHeroBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.forest,
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 12,
+    gap: 12,
+    ...SHADOWS.md,
+  },
+  overviewHeroEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: C.goldLight,
+    letterSpacing: 1,
+  },
+  overviewHeroTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#fff',
+    marginTop: 2,
+  },
+  overviewHeroSub: {
+    fontSize: 12,
+    color: '#DCFCE7',
+    marginTop: 3,
+    lineHeight: 16,
+  },
+  overviewHeroIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabIntroCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: C.borderLight,
+    marginBottom: 12,
+    ...SHADOWS.sm,
+  },
+  tabIntroTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: C.text,
+  },
+  tabIntroSub: {
+    fontSize: 12,
+    color: C.sub,
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  filterPanel: {
+    backgroundColor: '#fff',
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: C.borderLight,
+  },
+  auditFilterBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: '#fff',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: C.borderLight,
   },
   sectionHeader: {
     fontSize: 11,
@@ -848,47 +1061,58 @@ const s = StyleSheet.create({
     borderColor: C.borderLight,
     ...SHADOWS.sm,
   },
+  statTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
   statIconCircle: {
     width: 32,
     height: 32,
-    borderRadius: 8,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
   },
   statNumber: {
     fontSize: 22,
     fontWeight: '900',
   },
   statLabel: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: C.sub,
-    fontWeight: '600',
-    marginTop: 2,
+    fontWeight: '700',
   },
 
   // Approvals & accounts
   approvalCard: {
-    marginBottom: 10,
+    marginBottom: 12,
     padding: 14,
+    borderRadius: 16,
   },
   accountCard: {
-    marginBottom: 10,
+    marginBottom: 12,
     padding: 14,
+    borderRadius: 16,
   },
-  userAvatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: C.blueBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
+  accountMetaBox: {
+    backgroundColor: C.bg,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: C.borderLight,
   },
-  avatarLetter: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: C.blue,
+  roleTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  roleTagText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
   },
   userName: {
     fontSize: 15,
@@ -898,33 +1122,34 @@ const s = StyleSheet.create({
   userEmail: {
     fontSize: 12,
     color: C.sub,
+    fontWeight: '600',
     marginTop: 1,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
   },
   metaText: {
     fontSize: 12,
     color: C.sub,
+    fontWeight: '600',
   },
   timeAgoText: {
-    fontSize: 11,
-    color: C.muted,
-    marginTop: 4,
+    fontSize: 11.5,
+    color: C.sub,
+    fontWeight: '600',
   },
 
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: C.bg,
     borderWidth: 1.5,
     borderColor: C.border,
     borderRadius: 12,
     paddingHorizontal: 12,
     minHeight: 44,
-    marginBottom: 8,
+    marginBottom: 10,
   },
   searchInput: {
     flex: 1,
@@ -957,40 +1182,73 @@ const s = StyleSheet.create({
     marginTop: 2,
   },
 
-  // Audit Log
-  historyRow: {
+  // Audit Log Cards
+  historyCard: {
+    marginBottom: 10,
+    padding: 13,
+    borderRadius: 14,
+  },
+  historyRowInner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: C.borderLight,
   },
-  historyDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: C.blue,
-    marginTop: 6,
-    marginRight: 12,
+  historyIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 11,
+    flexShrink: 0,
+  },
+  historyTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 4,
+  },
+  historyCatPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  historyCatText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
   },
   historyDesc: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
     color: C.text,
-    lineHeight: 18,
+    lineHeight: 19,
   },
   historyDetails: {
     fontSize: 12,
     color: C.sub,
     backgroundColor: C.bg,
-    borderRadius: 6,
-    padding: 6,
-    marginTop: 4,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: C.borderLight,
   },
   historyTime: {
     fontSize: 11,
+    fontWeight: '600',
     color: C.muted,
-    marginTop: 3,
+  },
+  registerArrowPill: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: C.forestBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
   },
   onlinePill: {
     flexDirection: 'row',

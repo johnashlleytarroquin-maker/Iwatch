@@ -2,7 +2,7 @@ import React from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Btn, TypeIcon } from '../ui';
-import { C, SHADOWS, reportClassificationInfo } from '../theme';
+import { C, SHADOWS, cleanLocationLabel, reportClassificationInfo } from '../theme';
 import { useResponsive } from '../responsive';
 import { stopEmergencyAlarmSound, stopResponderVibration } from '../services/notifications';
 import { ResponderService } from '../services/responderService';
@@ -85,7 +85,7 @@ export default function AlertModal({ report, onView, onDismiss }) {
               <Ionicons name="location" size={20} color={C.red} style={{ marginRight: 10, marginTop: 2 }} />
               <View style={{ flex: 1 }}>
                 <Text style={s.detailLabel}>REPORTED LOCATION</Text>
-                <Text style={s.detailValue}>{report.locationText || 'GPS Coordinates Only'}</Text>
+                <Text style={s.detailValue}>{cleanLocationLabel(report)}</Text>
               </View>
             </View>
 

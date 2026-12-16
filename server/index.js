@@ -201,7 +201,7 @@ app.post('/api/auth/register', wrap(async (req, res) => {
     details: JSON.stringify(metaPayload),
   });
 
-  await audit(newUser.id, 'register', 'user', newUser.id, `user registered (${cleanUsername})`);
+  await audit(newUser.id, 'register', 'user', newUser.id, `user registered (@${cleanUsername})`);
 
   if (initialStatus !== 'approved') {
     io.to('admins').emit('user:pending', { id: newUser.id, name: newUser.name, role: newUser.role });
@@ -440,18 +440,7 @@ app.post('/api/reports', auth, role('student'), wrap(async (req, res) => {
   }
   if (clientOffCampus) isOffCampus = true;
 
-  const geofenceTag = hasGps
-    ? isOffCampus
-      ? ` [Off-Campus: ~${(distanceMeters / 1000).toFixed(1)}km from SNSU]`
-      : ` [SNSU Campus: within ${distanceMeters}m]`
-    : '';
-
-  const finalLocation =
-    normalizedMode === 'different' && loc
-      ? `${loc} (Emergency away from caller GPS)`
-      : loc
-        ? `${loc}${geofenceTag}`
-        : geofenceTag.trim() || 'Verified Current GPS Location';
+  const finalLocation = loc || (isOffCampus ? 'Off-Campus Location' : 'Campus Grounds');
 
   // Preserve original transcription and ensure automatic translation is saved
   let finalOriginal = String(originalText || note || '').trim().slice(0, 800);
@@ -755,22 +744,7 @@ app.patch('/api/reports/:id/location', auth, role('student'), wrap(async (req, r
     return res.status(400).json({ error: 'Please select or enter your specific location.' });
   }
 
-  let geofenceTag = '';
-  const hasGps = typeof current.lat === 'number' && typeof current.lng === 'number';
-  if (hasGps) {
-    const distanceMeters = calculateDistanceMeters(
-      current.lat,
-      current.lng,
-      CAMPUS_GEOFENCE.lat,
-      CAMPUS_GEOFENCE.lng
-    );
-    const isOffCampus = distanceMeters > CAMPUS_GEOFENCE.radiusMeters;
-    geofenceTag = isOffCampus
-      ? ` [Off-Campus: ~${(distanceMeters / 1000).toFixed(1)}km from SNSU]`
-      : ` [SNSU Campus: within ${distanceMeters}m]`;
-  }
-
-  const finalLocation = `${cleanLoc}${geofenceTag}`;
+  const finalLocation = cleanLoc;
   const metaMap = await getReportMetaMap([current.id]);
   const prevMeta = metaMap.get(current.id) || {};
   await saveReportMeta(req.user.id, current.id, {
@@ -986,7 +960,8 @@ app.patch('/api/admin/users/:id', auth, role('admin'), wrap(async (req, res) => 
 
   const updated = await updateUser(target.id, { status });
   const verb = { approved: target.status === 'pending' ? 'approved' : 'enabled', rejected: 'rejected', disabled: 'disabled' }[status];
-  await audit(req.user.id, verb, 'user', target.id, `${target.name} (${target.role})`);
+  const displayRole = target.role === 'student' ? 'user' : target.role;
+  await audit(req.user.id, verb, 'user', target.id, `${target.name} (${displayRole})`);
   if (status !== 'approved') io.in(`user:${target.id}`).disconnectSockets(true);
   res.json({ user: publicUser(updated) });
 }));

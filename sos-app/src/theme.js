@@ -209,17 +209,35 @@ export const STATUS = {
   },
 };
 
-export const parseTime = (s) => (s ? new Date(s.replace(' ', 'T') + 'Z') : null);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function parseTime(s) {
+  if (!s) return null;
+  if (s instanceof Date) return isNaN(s) ? null : s;
+  const raw = String(s).trim();
+  if (!raw) return null;
+  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  const hasTz = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(normalized);
+  const d = new Date(hasTz ? normalized : `${normalized}Z`);
+  return isNaN(d) ? null : d;
+}
 
 export function fmtTime(s) {
   const d = parseTime(s);
-  if (!d || isNaN(d)) return '';
-  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (!d) return '';
+  const month = MONTHS[d.getMonth()];
+  const day = d.getDate();
+  const year = d.getFullYear();
+  let hours = d.getHours();
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  const ampm = hours >= 12 ? 'PM' : 'AM';
+  hours = hours % 12 || 12;
+  return `${month} ${day}, ${year} \u2013 ${hours}:${mins} ${ampm}`;
 }
 
 export function timeAgo(s) {
   const d = parseTime(s);
-  if (!d || isNaN(d)) return '';
+  if (!d) return '';
   const sec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
   if (sec < 60) return 'Just now';
   const m = Math.floor(sec / 60);
@@ -227,4 +245,43 @@ export function timeAgo(s) {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
+}
+
+/**
+ * Strips internal geofence/GPS tags (e.g. "[SNSU Campus: within 135m]") so UI screens
+ * display only the clean, human-readable emergency location.
+ */
+export function cleanLocationLabel(report, fallback = 'Current Location') {
+  if (!report) return fallback;
+  const strip = (val) =>
+    String(val || '')
+      .replace(/\[SNSU Campus:[^\]]*\]/gi, '')
+      .replace(/\[Off-Campus:[^\]]*\]/gi, '')
+      .replace(/\(Emergency away from caller GPS\)/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const confirmed = strip(report.confirmedLocation);
+  if (confirmed && !/^Current GPS Location$/i.test(confirmed) && !/^GPS Coordinates/i.test(confirmed)) {
+    return confirmed;
+  }
+
+  const rawText = strip(report.locationText);
+  if (
+    rawText &&
+    !/^Current GPS Location$/i.test(rawText) &&
+    !/^Verified Current GPS Location$/i.test(rawText) &&
+    !/^GPS Coordinates/i.test(rawText)
+  ) {
+    return rawText;
+  }
+
+  if (report.isOffCampus) return 'Off-Campus Location';
+  return fallback;
+}
+
+export function roleDisplay(role, uppercase = false) {
+  const r = String(role || '').toLowerCase();
+  const label = r === 'student' ? 'User' : r === 'responder' ? 'Responder' : r === 'admin' ? 'Admin' : role || 'User';
+  return uppercase ? label.toUpperCase() : label;
 }
