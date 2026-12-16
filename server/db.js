@@ -169,8 +169,12 @@ async function getApprovedRespondersWithPushToken() {
 }
 
 // ---------- Supabase Report Helpers ----------
-function formatSupabaseReport(r) {
+function formatSupabaseReport(r, meta = {}) {
   if (!r) return null;
+  const classifiedByResponder =
+    typeof meta.classifiedByResponder === 'boolean'
+      ? meta.classifiedByResponder
+      : r.status === 'resolved' || r.type !== 'other';
   return {
     id: r.id,
     type: r.type,
@@ -179,6 +183,11 @@ function formatSupabaseReport(r) {
     lat: r.lat,
     lng: r.lng,
     note: r.note,
+    originalText: meta.originalText || null,
+    translatedText: meta.translatedText || null,
+    detectedLanguage: meta.detectedLanguage || null,
+    isVoiceReport: Boolean(meta.isVoiceReport),
+    classifiedByResponder,
     studentId: r.student_id,
     studentName: r.student?.name || null,
     studentPhone: r.student?.phone || null,
@@ -190,6 +199,45 @@ function formatSupabaseReport(r) {
     updatedAt: r.updated_at,
     resolvedAt: r.resolved_at,
   };
+}
+
+async function getReportMetaMap(reportIds) {
+  const map = new Map();
+  if (!reportIds || reportIds.length === 0) return map;
+  try {
+    const { data, error } = await supabase
+      .from('audit_log')
+      .select('target_id, details')
+      .eq('target_type', 'report_meta')
+      .in('target_id', reportIds)
+      .order('id', { ascending: true });
+
+    if (!error && data) {
+      for (const row of data) {
+        try {
+          const parsed = JSON.parse(row.details || '{}');
+          map.set(row.target_id, { ...(map.get(row.target_id) || {}), ...parsed });
+        } catch {}
+      }
+    }
+  } catch (err) {
+    console.error('[db] getReportMetaMap error:', err.message);
+  }
+  return map;
+}
+
+async function saveReportMeta(actorId, reportId, metaObj) {
+  try {
+    await supabase.from('audit_log').insert({
+      actor_id: actorId || null,
+      action: 'report_meta_update',
+      target_type: 'report_meta',
+      target_id: reportId,
+      details: JSON.stringify(metaObj || {}),
+    });
+  } catch (err) {
+    console.error('[db] saveReportMeta error:', err.message);
+  }
 }
 
 const REPORT_SELECT_REL = `
@@ -205,7 +253,8 @@ async function getReport(id) {
     .eq('id', id)
     .maybeSingle();
   if (error || !data) return null;
-  return formatSupabaseReport(data);
+  const metaMap = await getReportMetaMap([data.id]);
+  return formatSupabaseReport(data, metaMap.get(data.id) || {});
 }
 
 async function getReports({ studentId, scope } = {}) {
@@ -221,7 +270,9 @@ async function getReports({ studentId, scope } = {}) {
 
   const { data, error } = await query;
   if (error) throw error;
-  return (data || []).map(formatSupabaseReport);
+  const rows = data || [];
+  const metaMap = await getReportMetaMap(rows.map((r) => r.id));
+  return rows.map((r) => formatSupabaseReport(r, metaMap.get(r.id) || {}));
 }
 
 async function createReport({ studentId, type, locationText, lat, lng, note }) {
@@ -357,6 +408,8 @@ module.exports = {
   getApprovedRespondersWithPushToken,
   getReport,
   getReports,
+  getReportMetaMap,
+  saveReportMeta,
   createReport,
   updateReport,
   hasActiveReport,

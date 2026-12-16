@@ -2,14 +2,20 @@ import React from 'react';
 import { Modal, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Btn, TypeIcon } from '../ui';
-import { C, SHADOWS, typeInfo } from '../theme';
+import { C, SHADOWS, reportClassificationInfo } from '../theme';
 import { stopEmergencyAlarmSound, stopResponderVibration } from '../services/notifications';
 import { ResponderService } from '../services/responderService';
 
 // Full-screen takeover shown to responders and admins when a new SOS arrives.
 export default function AlertModal({ report, onView, onDismiss }) {
   if (!report) return null;
-  const t = typeInfo(report.type);
+  const t = reportClassificationInfo(report);
+  const translatedText = report.translatedText || report.note;
+  const originalText = report.originalText;
+  const hasSeparateOriginal =
+    Boolean(originalText) &&
+    Boolean(translatedText) &&
+    originalText.trim().toLowerCase() !== translatedText.trim().toLowerCase();
 
   const handleAccept = () => {
     stopEmergencyAlarmSound();
@@ -71,6 +77,28 @@ export default function AlertModal({ report, onView, onDismiss }) {
                 </Text>
               </View>
             </View>
+
+            {(translatedText || originalText) ? (
+              <View
+                style={[
+                  s.detailRow,
+                  { marginTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)', paddingTop: 10 },
+                ]}
+              >
+                <Ionicons name="mic" size={18} color="#FCA5A5" style={{ marginRight: 10, marginTop: 2 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.detailLabel}>
+                    {report.detectedLanguage
+                      ? `TRANSLATED REPORT (FROM ${report.detectedLanguage.toUpperCase()})`
+                      : 'EMERGENCY DESCRIPTION'}
+                  </Text>
+                  <Text style={s.translatedMsg}>{translatedText || originalText}</Text>
+                  {hasSeparateOriginal ? (
+                    <Text style={s.originalMsg}>Original: &ldquo;{originalText}&rdquo;</Text>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
           </View>
 
           {/* Action Buttons */}
@@ -192,6 +220,18 @@ const s = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#fff',
+  },
+  translatedMsg: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#fff',
+    lineHeight: 19,
+  },
+  originalMsg: {
+    fontSize: 12,
+    color: '#FECACA',
+    marginTop: 4,
+    fontStyle: 'italic',
   },
   actionBox: {
     width: '100%',

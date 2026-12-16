@@ -4,6 +4,7 @@ const cors = require('cors');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Server } = require('socket.io');
+const { detectAndTranslateText, processVoiceAudio } = require('./voiceAi');
 const {
   supabase,
   JWT_SECRET,
@@ -17,6 +18,8 @@ const {
   getApprovedRespondersWithPushToken,
   getReport,
   getReports,
+  getReportMetaMap,
+  saveReportMeta,
   createReport,
   updateReport,
   hasActiveReport,
@@ -314,10 +317,13 @@ async function sendPushToResponders(report) {
     const responders = await getApprovedRespondersWithPushToken();
     if (!responders || responders.length === 0) return;
 
-    const typeUpper = String(report.type || 'INCIDENT').toUpperCase();
-    const studentName = report.studentName || 'Student';
+    const typeUpper = report.classifiedByResponder
+      ? String(report.type || 'INCIDENT').toUpperCase()
+      : 'SOS DISPATCH';
+    const studentName = report.studentName || 'User';
     const loc = report.locationText ? ` at ${report.locationText}` : '';
-    const note = report.note ? `\n"${report.note}"` : '';
+    const detailMsg = report.translatedText || report.note || report.originalText;
+    const note = detailMsg ? `\n"${detailMsg}"` : '';
 
     const messages = responders.map((r) => ({
       to: r.push_token,
@@ -374,13 +380,40 @@ function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
 
 app.get('/api/report-types', (_req, res) => res.json({ types: REPORT_TYPES }));
 
-// Student presses SOS
+// Voice SOS: Transcribe audio & automatically detect language + translate
+app.post('/api/voice/transcribe', auth, wrap(async (req, res) => {
+  const { audioBase64, mimeType, fallbackText } = req.body || {};
+  const result = await processVoiceAudio({ audioBase64, mimeType, fallbackText });
+  res.json(result);
+}));
+
+// Automatic Language Detection & Translation for transcribed or manually typed text
+app.post('/api/voice/translate', auth, wrap(async (req, res) => {
+  const { text } = req.body || {};
+  const result = await detectAndTranslateText(text);
+  res.json(result);
+}));
+
+// Student/User presses SOS (Responders classify final emergency type upon resolution)
 app.post('/api/reports', auth, role('student'), wrap(async (req, res) => {
-  const { type, locationText, lat, lng, note, isOffCampus: clientOffCampus } = req.body || {};
-  if (!REPORT_TYPES.includes(type)) return res.status(400).json({ error: 'Choose an emergency type' });
+  const {
+    type,
+    locationText,
+    lat,
+    lng,
+    note,
+    originalText,
+    translatedText,
+    detectedLanguage,
+    isVoiceReport,
+    isOffCampus: clientOffCampus,
+  } = req.body || {};
+
+  // Students do not finalize emergency classification; default to 'other' until responder classifies on resolve
+  const initialType = REPORT_TYPES.includes(type) ? type : 'other';
   const loc = String(locationText || '').trim().slice(0, 200);
   const hasGps = typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng);
-  if (!loc && !hasGps) return res.status(400).json({ error: 'Add a location (GPS or describe where you are)' });
+  if (!loc && !hasGps) return res.status(400).json({ error: 'Please provide the specific emergency location.' });
 
   const activeReportId = await hasActiveReport(req.user.id);
   if (activeReportId) {
@@ -404,18 +437,44 @@ app.post('/api/reports', auth, role('student'), wrap(async (req, res) => {
 
   const finalLocation = loc ? `${loc}${geofenceTag}` : (geofenceTag.trim() || 'GPS Coordinates');
 
-  const report = await createReport({
+  // Preserve original transcription and ensure automatic translation is saved
+  let finalOriginal = String(originalText || note || '').trim().slice(0, 800);
+  let finalTranslated = String(translatedText || '').trim().slice(0, 800);
+  let finalLang = detectedLanguage ? String(detectedLanguage).trim() : null;
+
+  if (finalOriginal && (!finalTranslated || !finalLang)) {
+    const translatedRes = await detectAndTranslateText(finalOriginal);
+    finalTranslated = finalTranslated || translatedRes.translatedText;
+    finalLang = finalLang || translatedRes.detectedLanguage;
+  }
+
+  const storedNote = (finalTranslated || finalOriginal || (note ? String(note).trim() : '')).slice(0, 500) || null;
+
+  const created = await createReport({
     studentId: req.user.id,
-    type,
+    type: initialType,
     locationText: finalLocation,
     lat: hasGps ? lat : null,
     lng: hasGps ? lng : null,
-    note: note ? String(note).slice(0, 500) : null,
+    note: storedNote,
   });
+
+  await saveReportMeta(req.user.id, created.id, {
+    originalText: finalOriginal || null,
+    translatedText: finalTranslated || null,
+    detectedLanguage: finalLang || null,
+    isVoiceReport: Boolean(isVoiceReport),
+    classifiedByResponder: false,
+  });
+
+  const report = await getReport(created.id);
   report.isOffCampus = isOffCampus;
   report.distanceToCampus = distanceMeters;
 
-  await audit(req.user.id, 'created', 'report', report.id, `${type} at ${finalLocation}`);
+  const auditSummary = finalLang
+    ? `SOS (${finalLang}) at ${finalLocation}`
+    : `SOS at ${finalLocation}`;
+  await audit(req.user.id, 'created', 'report', report.id, auditSummary);
 
   io.to('staff').emit('report:new', report);
   sendPushToResponders(report);
@@ -442,9 +501,9 @@ app.get('/api/reports/:id', auth, wrap(async (req, res) => {
   res.json({ report, timeline });
 }));
 
-// Responder updates progress
+// Responder updates progress & selects official Emergency Classification upon resolution
 app.patch('/api/reports/:id/status', auth, role('responder', 'admin'), wrap(async (req, res) => {
-  const { status, note } = req.body || {};
+  const { status, type: finalType, note } = req.body || {};
   if (!RESPONDER_STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
   const current = await getReport(Number(req.params.id));
   if (!current) return res.status(404).json({ error: 'Report not found' });
@@ -454,12 +513,32 @@ app.patch('/api/reports/:id/status', auth, role('responder', 'admin'), wrap(asyn
     status,
     responder_id: req.user.id,
   };
+
+  let auditDetails = note ? String(note).slice(0, 300) : null;
+
   if (status === 'resolved') {
+    if (!finalType || !REPORT_TYPES.includes(finalType)) {
+      return res.status(400).json({
+        error: 'Please select the official emergency classification before resolving this incident.',
+      });
+    }
+    updates.type = finalType;
     updates.resolved_at = new Date().toISOString();
+
+    const metaMap = await getReportMetaMap([current.id]);
+    const prevMeta = metaMap.get(current.id) || {};
+    await saveReportMeta(req.user.id, current.id, {
+      ...prevMeta,
+      classifiedByResponder: true,
+      finalClassification: finalType,
+    });
+
+    const classLabel = `Classified as: ${finalType.toUpperCase()}`;
+    auditDetails = auditDetails ? `${classLabel} — ${auditDetails}` : classLabel;
   }
 
   const report = await updateReport(current.id, updates);
-  await audit(req.user.id, status, 'report', current.id, note ? String(note).slice(0, 300) : null);
+  await audit(req.user.id, status, 'report', current.id, auditDetails);
 
   io.to('staff').to(`user:${report.studentId}`).emit('report:update', report);
   res.json({ report });

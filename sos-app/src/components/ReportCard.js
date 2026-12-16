@@ -2,10 +2,10 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar, Badge, Card, TypeIcon } from '../ui';
-import { C, SHADOWS, STATUS, timeAgo, typeInfo } from '../theme';
+import { C, SHADOWS, STATUS, reportClassificationInfo, timeAgo } from '../theme';
 
 export default function ReportCard({ report, onPress, showStudent = true }) {
-  const t = typeInfo(report.type);
+  const t = reportClassificationInfo(report);
   const st = STATUS[report.status] || STATUS.open;
   const isUrgent = report.status === 'open';
 
@@ -20,7 +20,7 @@ export default function ReportCard({ report, onPress, showStudent = true }) {
       {/* Top Bar: Icon, Title, Case ID, Status Badge */}
       <View style={s.topRow}>
         <View style={[s.iconBox, { backgroundColor: t.bg }]}>
-          <TypeIcon typeKey={report.type} size={22} color={t.color} />
+          <TypeIcon typeKey={t.isPending ? 'other' : report.type} size={22} color={t.color} />
         </View>
 
         <View style={{ flex: 1 }}>
@@ -30,6 +30,7 @@ export default function ReportCard({ report, onPress, showStudent = true }) {
           </View>
           <Text style={s.sub}>
             Case #{report.id} • {timeAgo(report.createdAt)}
+            {t.isPending ? ' • Pending Classification' : ''}
           </Text>
         </View>
 

@@ -12,8 +12,8 @@ import {
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { api } from '../api';
-import { Avatar, Badge, Btn, Card, Header, TypeIcon } from '../ui';
-import { ACTIVE, C, SHADOWS, STATUS, fmtTime, typeInfo } from '../theme';
+import { Avatar, Badge, Btn, Card, Field, Header, TypeIcon } from '../ui';
+import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo } from '../theme';
 
 const ORDER = ['open', 'acknowledged', 'on_the_way'];
 
@@ -34,9 +34,15 @@ export default function ReportDetail({
 }) {
   const [timeline, setTimeline] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [resolveModalOpen, setResolveModalOpen] = useState(false);
+  const [selectedClassification, setSelectedClassification] = useState(null);
+  const [resolutionNote, setResolutionNote] = useState('');
 
   useEffect(() => {
     if (!report) return;
+    setResolveModalOpen(false);
+    setSelectedClassification(report.classifiedByResponder ? report.type : null);
+    setResolutionNote('');
     let alive = true;
     api
       .get(`/api/reports/${report.id}`)
@@ -48,15 +54,19 @@ export default function ReportDetail({
   }, [report?.id, report?.status]);
 
   if (!report) return null;
-  const t = typeInfo(report.type);
+  const t = reportClassificationInfo(report);
   const st = STATUS[report.status] || STATUS.open;
   const active = ACTIVE.includes(report.status);
   const idx = ORDER.indexOf(report.status);
 
-  const setStatus = async (status) => {
+  const setStatus = async (status, extraPayload = {}) => {
     setBusy(true);
     try {
-      const { report: updated } = await api.patch(`/api/reports/${report.id}/status`, { status });
+      const { report: updated } = await api.patch(`/api/reports/${report.id}/status`, {
+        status,
+        ...extraPayload,
+      });
+      setResolveModalOpen(false);
       onChanged(updated);
     } catch (e) {
       Alert.alert('Status Update Failed', e.message);
@@ -65,15 +75,25 @@ export default function ReportDetail({
     }
   };
 
-  const confirmResolve = () =>
-    Alert.alert(
-      'Resolve & Close Incident?',
-      'This marks the emergency as handled and resolves the alert for student and responders.',
-      [
-        { text: 'Keep Active', style: 'cancel' },
-        { text: 'Resolve Incident', onPress: () => setStatus('resolved') },
-      ]
-    );
+  const confirmResolve = () => {
+    setSelectedClassification(report.classifiedByResponder ? report.type : null);
+    setResolutionNote('');
+    setResolveModalOpen(true);
+  };
+
+  const submitResolveWithClassification = () => {
+    if (!selectedClassification) {
+      Alert.alert(
+        'Classification Required',
+        'Please select the official emergency classification based on the actual incident before resolving.'
+      );
+      return;
+    }
+    setStatus('resolved', {
+      type: selectedClassification,
+      note: resolutionNote.trim() || undefined,
+    });
+  };
 
   const hasGps = report.lat != null && report.lng != null;
   const openMap = () =>
@@ -177,12 +197,49 @@ export default function ReportDetail({
             </>
           ) : null}
 
-          {/* Note / Details */}
-          {report.note ? (
+          {/* Emergency Classification Status */}
+          <Text style={s.sectionHeader}>OFFICIAL EMERGENCY CLASSIFICATION</Text>
+          <Card style={s.card}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View style={[s.cardIcon, { backgroundColor: t.bg }]}>
+                <TypeIcon typeKey={t.isPending ? 'other' : report.type} size={20} color={t.color} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.locText}>
+                  {t.isPending ? 'Pending Responder Classification' : t.label}
+                </Text>
+                <Text style={s.noGpsText}>
+                  {t.isPending
+                    ? 'Only responding personnel assign the final classification once resolved.'
+                    : 'Officially classified by campus responder'}
+                </Text>
+              </View>
+            </View>
+          </Card>
+
+          {/* Voice Transcription & Automatic Translation */}
+          {(report.translatedText || report.originalText || report.note) ? (
             <>
-              <Text style={s.sectionHeader}>STUDENT BRIEF / REMARKS</Text>
+              <Text style={s.sectionHeader}>VOICE REPORT &amp; TRANSLATION</Text>
               <Card style={s.card}>
-                <Text style={s.noteText}>{report.note}</Text>
+                {report.detectedLanguage ? (
+                  <View style={s.langBadgeRow}>
+                    <Ionicons name="language" size={14} color={C.forest} style={{ marginRight: 5 }} />
+                    <Text style={s.langBadgeText}>Detected Language: {report.detectedLanguage}</Text>
+                  </View>
+                ) : null}
+
+                <Text style={s.locTitle}>TRANSLATED REPORT (RESPONDER VIEW)</Text>
+                <Text style={s.noteText}>
+                  {report.translatedText || report.note || report.originalText}
+                </Text>
+
+                {report.originalText ? (
+                  <View style={s.originalBox}>
+                    <Text style={s.locTitle}>ORIGINAL TRANSCRIPTION (PRESERVED)</Text>
+                    <Text style={s.originalBoxText}>&ldquo;{report.originalText}&rdquo;</Text>
+                  </View>
+                ) : null}
               </Card>
             </>
           ) : null}
@@ -261,6 +318,76 @@ export default function ReportDetail({
             )}
           </Card>
         </ScrollView>
+
+        {/* Step 7: Responder Final Emergency Classification Modal upon Resolution */}
+        <Modal
+          visible={resolveModalOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setResolveModalOpen(false)}
+        >
+          <View style={s.resolveOverlay}>
+            <View style={s.resolveCard}>
+              <Text style={s.resolveTitle}>Select Final Classification</Text>
+              <Text style={s.resolveSub}>
+                Choose the official emergency category based on the actual incident to save and close this record.
+              </Text>
+
+              <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+                <View style={s.classGrid}>
+                  {TYPES.map((item) => {
+                    const on = selectedClassification === item.key;
+                    return (
+                      <TouchableOpacity
+                        key={item.key}
+                        activeOpacity={0.8}
+                        onPress={() => setSelectedClassification(item.key)}
+                        style={[
+                          s.classOption,
+                          on && { borderColor: item.color, backgroundColor: item.bg },
+                        ]}
+                      >
+                        <TypeIcon typeKey={item.key} size={18} color={item.color} style={{ marginRight: 8 }} />
+                        <Text
+                          style={[s.classOptionLabel, on && { color: item.color, fontWeight: '800' }]}
+                        >
+                          {item.label}
+                        </Text>
+                        {on ? <Ionicons name="checkmark-circle" size={18} color={item.color} /> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+
+              <Field
+                label="Resolution Remarks (Optional)"
+                value={resolutionNote}
+                onChangeText={setResolutionNote}
+                placeholder="e.g. First aid administered, transported to clinic"
+                maxLength={250}
+              />
+
+              <Btn
+                title="CONFIRM & RESOLVE INCIDENT"
+                onPress={submitResolveWithClassification}
+                color={C.green}
+                loading={busy}
+                disabled={!selectedClassification}
+                icon={<Ionicons name="checkmark-done" size={18} color="#fff" />}
+              />
+
+              <Btn
+                title="Cancel"
+                onPress={() => setResolveModalOpen(false)}
+                outline
+                color={C.sub}
+                small
+                style={{ marginTop: 8 }}
+              />
+            </View>
+          </View>
+        </Modal>
       </View>
     </Modal>
   );
@@ -412,5 +539,78 @@ const s = StyleSheet.create({
     borderRadius: 6,
     padding: 6,
     marginTop: 4,
+  },
+  langBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: C.forestBg,
+    borderWidth: 1,
+    borderColor: C.forestBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginBottom: 10,
+  },
+  langBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: C.forest,
+  },
+  originalBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: C.borderLight,
+  },
+  originalBoxText: {
+    fontSize: 13,
+    color: C.sub,
+    fontStyle: 'italic',
+    marginTop: 3,
+    lineHeight: 19,
+  },
+  resolveOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  resolveCard: {
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    padding: 20,
+    ...SHADOWS.lg,
+  },
+  resolveTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: C.text,
+  },
+  resolveSub: {
+    fontSize: 12,
+    color: C.sub,
+    marginTop: 4,
+    marginBottom: 14,
+    lineHeight: 17,
+  },
+  classGrid: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  classOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: C.border,
+    backgroundColor: '#fff',
+  },
+  classOptionLabel: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '700',
+    color: C.text,
   },
 });

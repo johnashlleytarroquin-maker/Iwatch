@@ -147,6 +147,23 @@ export const TYPES = [
 
 export const typeInfo = (key) => TYPES.find((t) => t.key === key) || TYPES[TYPES.length - 1];
 
+export function reportClassificationInfo(report) {
+  if (!report || report.classifiedByResponder === false) {
+    return {
+      key: 'pending',
+      label: 'SOS Emergency Alert',
+      shortLabel: 'Pending Classification',
+      icon: 'alert-circle',
+      color: '#DC2626',
+      bg: '#FEE2E2',
+      border: '#FCA5A5',
+      isPending: true,
+    };
+  }
+  const info = typeInfo(report.type);
+  return { ...info, shortLabel: info.label, isPending: false };
+}
+
 export const ACTIVE = ['open', 'acknowledged', 'on_the_way'];
 
 export const STATUS = {

@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar, Badge, Card, Chip, Empty, TypeIcon } from '../ui';
-import { ACTIVE, C, SHADOWS, STATUS, fmtTime, timeAgo, typeInfo } from '../theme';
+import { ACTIVE, C, SHADOWS, STATUS, fmtTime, reportClassificationInfo, timeAgo } from '../theme';
 
 const STAGES = [
   { key: 'open', label: 'Reported' },
@@ -154,11 +154,13 @@ export default function TransactionSummary({
         />
       ) : (
         filteredReports.map((r) => {
-          const t = typeInfo(r.type);
+          const t = reportClassificationInfo(r);
           const st = STATUS[r.status] || STATUS.open;
           const stageIdx = getStageIndex(r.status);
           const isCancelled = r.status === 'cancelled';
           const hasGps = r.lat != null && r.lng != null;
+          const translatedMsg = r.translatedText || r.note;
+          const originalMsg = r.originalText;
 
           return (
             <Card
@@ -172,7 +174,7 @@ export default function TransactionSummary({
               {/* Card Header: Classification, Case ID, Timestamp & Status Badge */}
               <View style={s.txHeader}>
                 <View style={[s.typeIconBox, { backgroundColor: t.bg }]}>
-                  <TypeIcon typeKey={r.type} size={22} color={t.color} />
+                  <TypeIcon typeKey={t.isPending ? 'other' : r.type} size={22} color={t.color} />
                 </View>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={s.txTitle}>{t.label}</Text>
@@ -299,13 +301,43 @@ export default function TransactionSummary({
                   </View>
                 </View>
 
-                {/* Notes / Remarks */}
-                {r.note ? (
+                {/* Emergency Classification */}
+                <View style={s.detailRow}>
+                  <Ionicons
+                    name="pricetag-outline"
+                    size={15}
+                    color={t.isPending ? C.amberDark : C.forest}
+                    style={s.detailIcon}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.detailLabel}>EMERGENCY CLASSIFICATION</Text>
+                    <Text style={s.detailValue}>
+                      {t.isPending ? 'Pending Responder Classification' : t.label}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Translated Report & Original Voice Transcription */}
+                {(translatedMsg || originalMsg) ? (
                   <View style={s.detailRow}>
-                    <Ionicons name="chatbox-ellipses-outline" size={15} color={C.sub} style={s.detailIcon} />
+                    <Ionicons
+                      name={r.isVoiceReport ? 'mic-outline' : 'chatbox-ellipses-outline'}
+                      size={15}
+                      color={C.sub}
+                      style={s.detailIcon}
+                    />
                     <View style={{ flex: 1 }}>
-                      <Text style={s.detailLabel}>INCIDENT REMARKS</Text>
-                      <Text style={s.detailValue}>{r.note}</Text>
+                      <Text style={s.detailLabel}>
+                        {r.detectedLanguage
+                          ? `TRANSLATED REPORT (${r.detectedLanguage.toUpperCase()})`
+                          : 'INCIDENT DESCRIPTION'}
+                      </Text>
+                      <Text style={s.detailValue}>{translatedMsg || originalMsg}</Text>
+                      {originalMsg &&
+                      (!translatedMsg ||
+                        originalMsg.trim().toLowerCase() !== translatedMsg.trim().toLowerCase()) ? (
+                        <Text style={s.detailSub}>Original: &ldquo;{originalMsg}&rdquo;</Text>
+                      ) : null}
                     </View>
                   </View>
                 ) : null}
