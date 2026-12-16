@@ -105,6 +105,31 @@ export default function ReportDetail({
             </View>
           </View>
 
+          {/* Confirmed Location (shown only when student confirmed a specific location; no GPS coordinates/map) */}
+          {(() => {
+            const locText = String(report.locationText || '').trim();
+            const confirmedLoc =
+              report.confirmedLocation ||
+              (locText && !locText.startsWith('[') && locText !== 'GPS Coordinates' ? locText : '');
+            if (!confirmedLoc) return null;
+            return (
+              <>
+                <Text style={s.sectionHeader}>CONFIRMED LOCATION</Text>
+                <Card style={s.card}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <View style={s.cardIcon}>
+                      <Ionicons name="location" size={20} color={C.red} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.locTitle}>STUDENT CONFIRMED LOCATION</Text>
+                      <Text style={s.locText}>{confirmedLoc}</Text>
+                    </View>
+                  </View>
+                </Card>
+              </>
+            );
+          })()}
+
           {/* Student Profile Section */}
           {showStudent ? (
             <>

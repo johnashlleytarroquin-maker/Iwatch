@@ -47,7 +47,10 @@ export function useReports() {
         presentEmergencyNotification(r, user);
       }
     };
-    const onUpdate = (r) => setReports((prev) => prev.map((x) => (x.id === r.id ? r : x)));
+    const onUpdate = (r) => {
+      setReports((prev) => prev.map((x) => (x.id === r.id ? r : x)));
+      setAlertReport((curr) => (curr && curr.id === r.id ? r : curr));
+    };
     socket.on('report:new', onNew);
     socket.on('report:update', onUpdate);
     socket.on('connect', load);

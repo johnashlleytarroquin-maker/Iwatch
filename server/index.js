@@ -544,6 +544,72 @@ app.patch('/api/reports/:id/status', auth, role('responder', 'admin'), wrap(asyn
   res.json({ report });
 }));
 
+// Student confirms or updates their specific emergency location after sending SOS
+app.patch('/api/reports/:id/location', auth, role('student'), wrap(async (req, res) => {
+  const current = await getReport(Number(req.params.id));
+  if (!current || current.studentId !== req.user.id) {
+    return res.status(404).json({ error: 'Report not found' });
+  }
+  if (!ACTIVE.includes(current.status)) {
+    return res.status(409).json({ error: `Report is already ${current.status}` });
+  }
+
+  const cleanLoc = String(req.body?.locationText || '').trim().slice(0, 200);
+  if (!cleanLoc) {
+    return res.status(400).json({ error: 'Please select or enter your specific location.' });
+  }
+
+  let geofenceTag = '';
+  const hasGps = typeof current.lat === 'number' && typeof current.lng === 'number';
+  if (hasGps) {
+    const distanceMeters = calculateDistanceMeters(
+      current.lat,
+      current.lng,
+      CAMPUS_GEOFENCE.lat,
+      CAMPUS_GEOFENCE.lng
+    );
+    const isOffCampus = distanceMeters > CAMPUS_GEOFENCE.radiusMeters;
+    geofenceTag = isOffCampus
+      ? ` [Off-Campus: ~${(distanceMeters / 1000).toFixed(1)}km from SNSU]`
+      : ` [SNSU Campus: within ${distanceMeters}m]`;
+  }
+
+  const finalLocation = `${cleanLoc}${geofenceTag}`;
+  const metaMap = await getReportMetaMap([current.id]);
+  const prevMeta = metaMap.get(current.id) || {};
+  await saveReportMeta(req.user.id, current.id, {
+    ...prevMeta,
+    confirmedLocation: cleanLoc,
+  });
+
+  const report = await updateReport(current.id, { location_text: finalLocation });
+  await audit(req.user.id, 'location_confirmed', 'report', current.id, `Confirmed location: ${cleanLoc}`);
+
+  io.to('staff').to(`user:${req.user.id}`).emit('report:update', report);
+
+  // Send push notification update to responders so confirmed location reaches them immediately
+  try {
+    const responders = await getApprovedRespondersWithPushToken();
+    if (responders && responders.length > 0) {
+      const messages = responders.map((r) => ({
+        to: r.push_token,
+        title: `📍 Location Confirmed (Case #${report.id})`,
+        body: `${report.studentName || 'Student'} confirmed location: ${cleanLoc}`,
+        priority: 'high',
+        channelId: 'emergency-alerts',
+        data: { reportId: report.id, locationText: finalLocation },
+      }));
+      fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(messages),
+      }).catch(() => {});
+    }
+  } catch {}
+
+  res.json({ report });
+}));
+
 // Student cancels (false alarm / resolved themselves)
 app.patch('/api/reports/:id/cancel', auth, role('student'), wrap(async (req, res) => {
   const current = await getReport(Number(req.params.id));

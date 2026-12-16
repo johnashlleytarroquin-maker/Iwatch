@@ -67,6 +67,7 @@ export default function StudentHome() {
   const [composing, setComposing] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [selectedReportId, setSelectedReportId] = useState(null);
+  const [confirmLocReport, setConfirmLocReport] = useState(null);
   const [voiceDraft, setVoiceDraft] = useState({
     originalText: '',
     translatedText: '',
@@ -208,6 +209,9 @@ export default function StudentHome() {
     setReports((prev) => [report, ...prev.filter((x) => x.id !== report.id)]);
     setComposing(false);
     resetDraft();
+    if (report?.isVoiceReport && !report?.confirmedLocation) {
+      setTimeout(() => setConfirmLocReport(report), 220);
+    }
   };
 
   const openManualCompose = (note = '', voiceNotice = '') => {
@@ -425,7 +429,11 @@ export default function StudentHome() {
                 <Text style={{ color: C.sub, marginTop: 12, fontSize: 13 }}>Connecting to Dispatch...</Text>
               </View>
             ) : active ? (
-              <ActiveIncidentCard report={active} onCancel={cancelAlert} />
+              <ActiveIncidentCard
+                report={active}
+                onCancel={cancelAlert}
+                onConfirmLocation={() => setConfirmLocReport(active)}
+              />
             ) : (
               <View style={s.sosHeroContainer}>
                 <Animated.View
@@ -569,6 +577,16 @@ export default function StudentHome() {
           resetDraft();
         }}
         onSent={onSent}
+      />
+
+      {/* Post-SOS Specific Location Confirmation Modal */}
+      <LocationConfirmModal
+        report={confirmLocReport}
+        onConfirmed={(updated) => {
+          setReports((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+          setConfirmLocReport(null);
+        }}
+        onClose={() => setConfirmLocReport(null)}
       />
 
       {/* Student Profile Dashboard Modal */}
@@ -1238,7 +1256,7 @@ async function audioUriToBase64(uri) {
 }
 
 // Active Incident Display Card
-function ActiveIncidentCard({ report, onCancel }) {
+function ActiveIncidentCard({ report, onCancel, onConfirmLocation }) {
   const st = STATUS[report.status] || STATUS.open;
   const t = reportClassificationInfo(report);
   const translatedMsg = report.translatedText || report.note;
@@ -1290,7 +1308,16 @@ function ActiveIncidentCard({ report, onCancel }) {
         <View style={s.activeLocRow}>
           <Ionicons name="location" size={20} color={C.red} style={{ marginRight: 8, marginTop: 2 }} />
           <View style={{ flex: 1 }}>
-            <Text style={s.activeLocTitle}>DISPATCH LOCATION</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={s.activeLocTitle}>DISPATCH LOCATION</Text>
+              {onConfirmLocation ? (
+                <TouchableOpacity onPress={onConfirmLocation} activeOpacity={0.75}>
+                  <Text style={s.confirmLocLink}>
+                    {report.confirmedLocation ? 'Update Location' : 'Confirm Location'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
             <Text style={s.activeLocText}>{report.locationText || 'GPS Coordinates Shared'}</Text>
             {report.lat ? (
               <Text style={s.coordsText}>
@@ -1703,6 +1730,123 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
           onProceedRecord={() => send(true)}
           onDismiss={() => setOffCampusModalOpen(false)}
         />
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const QUICK_CONFIRM_LOCATIONS = [
+  'Main Building',
+  'Academic Building',
+  'Engineering Building',
+  'Science Building',
+  'Library',
+  'Gymnasium',
+  'Canteen',
+  'Campus Clinic',
+  'Admin Building',
+  'Main Gate',
+];
+
+// Post-SOS Location Confirmation Modal (shown after sending a voice emergency report)
+function LocationConfirmModal({ report, onConfirmed, onClose }) {
+  const [locInput, setLocInput] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (report) {
+      setLocInput(report.confirmedLocation || '');
+      setSaving(false);
+    }
+  }, [report?.id]);
+
+  if (!report) return null;
+
+  const submitLocation = async () => {
+    const clean = locInput.trim();
+    if (!clean) {
+      Alert.alert('Select or Enter Location', 'Please choose or type where you are so responders can find you.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const { report: updated } = await api.patch(`/api/reports/${report.id}/location`, {
+        locationText: clean,
+      });
+      onConfirmed(updated);
+    } catch (e) {
+      Alert.alert('Could not update location', e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal visible={Boolean(report)} transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={s.locConfirmOverlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={s.locConfirmCard}>
+          <View style={s.locConfirmIconBadge}>
+            <Ionicons name="checkmark-circle" size={26} color={C.green} />
+          </View>
+          <Text style={s.locConfirmTitle}>SOS Sent! Confirm Your Location</Text>
+          <Text style={s.locConfirmSub}>
+            Responders received your voice alert. Tap or type your exact location to guide them directly to you.
+          </Text>
+
+          <ScrollView style={{ maxHeight: 240 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <Text style={s.locConfirmLabel}>QUICK CAMPUS LOCATIONS</Text>
+            <View style={s.locChipWrap}>
+              {QUICK_CONFIRM_LOCATIONS.map((place) => {
+                const selected = locInput.trim().toLowerCase() === place.toLowerCase();
+                return (
+                  <TouchableOpacity
+                    key={place}
+                    activeOpacity={0.75}
+                    onPress={() => setLocInput(place)}
+                    style={[s.locChip, selected && s.locChipActive]}
+                  >
+                    <Ionicons
+                      name="location-outline"
+                      size={13}
+                      color={selected ? '#fff' : C.forest}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text style={[s.locChipText, selected && s.locChipTextActive]}>{place}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Field
+              label="Or Specify Building, Floor, Room / Landmark"
+              value={locInput}
+              onChangeText={setLocInput}
+              placeholder="e.g. Science Building, 2nd Floor, Room 204"
+              maxLength={200}
+            />
+          </ScrollView>
+
+          <Btn
+            title="CONFIRM & REPORT LOCATION"
+            onPress={submitLocation}
+            color={C.forest}
+            loading={saving}
+            disabled={!locInput.trim() || saving}
+            icon={<Ionicons name="navigate" size={18} color="#fff" />}
+            style={{ marginTop: 6 }}
+          />
+          <Btn
+            title="Skip for now"
+            onPress={onClose}
+            outline
+            color={C.sub}
+            small
+            style={{ marginTop: 8 }}
+          />
+        </View>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -3140,5 +3284,82 @@ const s = StyleSheet.create({
     color: '#991B1B',
     lineHeight: 16,
     fontWeight: '600',
+  },
+  confirmLocLink: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: C.blue,
+    textDecorationLine: 'underline',
+  },
+  locConfirmOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  locConfirmCard: {
+    backgroundColor: '#fff',
+    borderRadius: 22,
+    padding: 20,
+    ...SHADOWS.lg,
+  },
+  locConfirmIconBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#DCFCE7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginBottom: 10,
+  },
+  locConfirmTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: C.text,
+    textAlign: 'center',
+  },
+  locConfirmSub: {
+    fontSize: 12.5,
+    color: C.sub,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  locConfirmLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: C.sub,
+    letterSpacing: 0.6,
+    marginBottom: 8,
+  },
+  locChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  locChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.forestBg,
+    borderWidth: 1,
+    borderColor: C.forestBorder,
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  locChipActive: {
+    backgroundColor: C.forest,
+    borderColor: C.forest,
+  },
+  locChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: C.forest,
+  },
+  locChipTextActive: {
+    color: '#fff',
   },
 });
