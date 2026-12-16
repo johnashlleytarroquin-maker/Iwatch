@@ -207,13 +207,122 @@ function normalizeLanguageLabel(raw) {
   return SUPPORTED_LANGUAGES.includes(raw) ? raw : 'English';
 }
 
+const FAST_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
+];
+
 function safeJsonParse(rawText) {
   const cleaned = String(rawText || '')
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
-  return JSON.parse(cleaned);
+  const parsed = JSON.parse(cleaned);
+  return Array.isArray(parsed) ? parsed[0] : parsed;
+}
+
+function extractGeminiPartText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts) || parts.length === 0) return '';
+  const mainPart = parts.find((p) => !p?.thought && typeof p?.text === 'string') || parts[parts.length - 1];
+  return typeof mainPart?.text === 'string' ? mainPart.text : '';
+}
+
+async function fetchWithTimeout(url, options, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGeminiJson({ parts, timeoutMs = 8500 }) {
+  if (!process.env.GEMINI_API_KEY) return null;
+
+  for (const modelName of FAST_GEMINI_MODELS) {
+    for (const useMinimalThinking of [true, false]) {
+      try {
+        const generationConfig = {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          ...(useMinimalThinking ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
+        };
+
+        const resp = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig,
+            }),
+          },
+          timeoutMs
+        );
+
+        if (resp.ok) {
+          const data = await resp.json();
+          const raw = extractGeminiPartText(data);
+          if (!raw) {
+            console.warn(`[voiceAi] ${modelName} returned empty text part`);
+            break;
+          }
+          const parsed = safeJsonParse(raw);
+          if (parsed && typeof parsed === 'object') {
+            return { parsed, modelName };
+          }
+          break;
+        }
+
+        const errBody = await resp.text().catch(() => '');
+        console.warn(`[voiceAi] ${modelName} HTTP ${resp.status}:`, errBody.slice(0, 180));
+        // Only retry same model without thinkingConfig if 400 (unsupported param)
+        if (resp.status !== 400) break;
+      } catch (err) {
+        console.warn(`[voiceAi] ${modelName} error:`, err.name === 'AbortError' ? `timeout ${timeoutMs}ms` : err.message);
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Translate text using Google Translate GTX or offline lexicon when LLMs didn't translate it.
+ */
+async function translateViaGtxOrLexicon(originalText, detectedLanguage) {
+  const lang = detectedLanguage || detectEmergencyLanguage(originalText);
+  if (lang !== 'English') {
+    try {
+      const normalized =
+        lang === 'Surigaonon' ? normalizeSurigaononForTranslation(originalText) : originalText;
+      const sl = lang === 'Filipino (Tagalog)' ? 'tl' : 'ceb';
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=en&dt=t&q=${encodeURIComponent(normalized)}`;
+      const resp = await fetchWithTimeout(url, {}, 3000);
+      if (resp.ok) {
+        const json = await resp.json();
+        const translated = Array.isArray(json?.[0])
+          ? json[0].map((seg) => seg?.[0] || '').join('').trim()
+          : '';
+        if (translated) {
+          return { detectedLanguage: lang, originalText, translatedText: translated, provider: 'gtx' };
+        }
+      }
+    } catch (err) {
+      console.warn('[voiceAi] GTX translation fallback:', err.message);
+    }
+  }
+  return {
+    detectedLanguage: lang,
+    originalText,
+    translatedText: lang === 'English' ? originalText : offlineLexiconTranslate(originalText, lang),
+    provider: 'lexicon',
+  };
 }
 
 /**
@@ -232,46 +341,35 @@ async function detectAndTranslateText(text) {
 
   const heuristicLang = detectEmergencyLanguage(originalText);
 
-  // 1. Gemini Text Translation & Dialect Identification
+  // 1. Gemini Fast Text Translation & Dialect Identification
   if (process.env.GEMINI_API_KEY) {
     const prompt = [
       'You are an emergency dispatch translator for Surigao del Norte State University (Philippines).',
-      'Identify the language of this emergency report strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
-      'Translate the emergency report accurately into clear, concise English for campus safety responders.',
-      'If the text is already in English, keep translatedText in clear English.',
+      '1. Detect the language strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
+      '2. ALWAYS translate non-English reports into clear, concise English in translatedText (never leave Surigaonon, Cebuano, or Tagalog untranslated). If already English, keep clear English.',
+      'Examples:',
+      '- "Tabang gari, nahuyog sija sa hagdan" -> {"detectedLanguage":"Surigaonon","translatedText":"Help please, someone fell down the stairs."}',
+      '- "Naay nasamad diri sa library" -> {"detectedLanguage":"Cebuano","translatedText":"Someone is injured here at the library."}',
+      '- "May nahimatay dito sa gym" -> {"detectedLanguage":"Filipino (Tagalog)","translatedText":"Someone fainted here at the gym."}',
       'Return ONLY raw JSON with keys: detectedLanguage, translatedText.',
       `Report: """${originalText}"""`,
     ].join('\n');
 
-    for (const modelName of ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest']) {
-      try {
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-            }),
-          }
-        );
-
-        if (resp.ok) {
-          const data = await resp.json();
-          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          const parsed = safeJsonParse(raw);
-          if (parsed?.translatedText) {
-            return {
-              detectedLanguage: normalizeLanguageLabel(parsed.detectedLanguage || heuristicLang),
-              originalText,
-              translatedText: String(parsed.translatedText).trim(),
-              provider: modelName,
-            };
-          }
-        }
-      } catch (err) {
-        console.warn(`[voiceAi] ${modelName} text translation fallback:`, err.message);
+    const gem = await callGeminiJson({ parts: [{ text: prompt }], timeoutMs: 7000 });
+    if (gem?.parsed) {
+      const detectedLanguage = normalizeLanguageLabel(gem.parsed.detectedLanguage || heuristicLang);
+      let translatedText = String(gem.parsed.translatedText || '').trim();
+      if (!translatedText || (detectedLanguage !== 'English' && translatedText.toLowerCase() === originalText.toLowerCase())) {
+        const gtx = await translateViaGtxOrLexicon(originalText, detectedLanguage);
+        translatedText = gtx.translatedText;
+      }
+      if (translatedText) {
+        return {
+          detectedLanguage,
+          originalText,
+          translatedText,
+          provider: gem.modelName,
+        };
       }
     }
   }
@@ -286,26 +384,30 @@ async function detectAndTranslateText(text) {
         : 'https://api.openai.com/v1/chat/completions';
       const model = isGroq ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini';
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${chatKey}`,
+      const resp = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${chatKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.1,
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'Detect whether the campus emergency message is Surigaonon, Cebuano, Filipino (Tagalog), or English, and translate it accurately to English. Reply in JSON with keys: detectedLanguage, translatedText.',
+              },
+              { role: 'user', content: originalText },
+            ],
+          }),
         },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          messages: [
-            {
-              role: 'system',
-              content:
-                'Detect whether the campus emergency message is Surigaonon, Cebuano, Filipino (Tagalog), or English, and translate it accurately to English. Reply in JSON with keys: detectedLanguage, translatedText.',
-            },
-            { role: 'user', content: originalText },
-          ],
-        }),
-      });
+        7000
+      );
 
       if (resp.ok) {
         const data = await resp.json();
@@ -324,48 +426,8 @@ async function detectAndTranslateText(text) {
     }
   }
 
-  // 3. Free Google Translate GTX fallback (with Surigaonon normalization)
-  if (heuristicLang !== 'English') {
-    try {
-      const normalized =
-        heuristicLang === 'Surigaonon'
-          ? normalizeSurigaononForTranslation(originalText)
-          : originalText;
-      const sl = heuristicLang === 'Filipino (Tagalog)' ? 'tl' : 'ceb';
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=en&dt=t&q=${encodeURIComponent(normalized)}`;
-      const resp = await Promise.race([
-        fetch(url),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500)),
-      ]);
-      if (resp.ok) {
-        const json = await resp.json();
-        const translated = Array.isArray(json?.[0])
-          ? json[0].map((seg) => seg?.[0] || '').join('').trim()
-          : '';
-        if (translated) {
-          return {
-            detectedLanguage: heuristicLang,
-            originalText,
-            translatedText: translated,
-            provider: 'gtx',
-          };
-        }
-      }
-    } catch (err) {
-      console.warn('[voiceAi] GTX translation fallback:', err.message);
-    }
-  }
-
-  // 4. Deterministic Offline Lexicon Fallback
-  return {
-    detectedLanguage: heuristicLang,
-    originalText,
-    translatedText:
-      heuristicLang === 'English'
-        ? originalText
-        : offlineLexiconTranslate(originalText, heuristicLang),
-    provider: 'lexicon',
-  };
+  // 3. Google Translate GTX & Offline Lexicon Fallback
+  return translateViaGtxOrLexicon(originalText, heuristicLang);
 }
 
 /**
@@ -374,71 +436,69 @@ async function detectAndTranslateText(text) {
 async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallbackText = '' }) {
   const cleanBase64 = String(audioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
 
-  // 1. Gemini Native Multimodal Audio Transcription + Dialect Detection + Translation
+  // 1. Gemini Fast Multimodal Audio Transcription + Dialect Detection + Translation
   if (cleanBase64 && process.env.GEMINI_API_KEY) {
     const prompt = [
       'Listen carefully to this campus emergency voice recording from Surigao del Norte, Philippines.',
-      'The speaker may be speaking in Surigaonon, Cebuano, Filipino (Tagalog), or English.',
-      'Tasks:',
-      '1. Transcribe the spoken emergency clearly in originalText using the original spoken language/dialect (omit filler sounds like "uh", "um", "ah").',
-      '2. Identify the spoken language strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
-      '3. Translate originalText into clear, concise, responder-ready English in translatedText (if already English, keep clear English).',
-      'Return ONLY raw JSON with keys: detectedLanguage, originalText, translatedText.',
+      'The speaker may speak Surigaonon, Cebuano, Filipino (Tagalog), or English.',
+      'If the recording is silent, contains only background noise/static, or has no clear spoken words, return {"noSpeech":true,"detectedLanguage":"English","originalText":"","translatedText":""}.',
+      'Otherwise:',
+      '1. Transcribe the exact spoken words cleanly into originalText in the original language/dialect (omit filler sounds like "uh", "um", "ah").',
+      '2. Identify detectedLanguage strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
+      '3. ALWAYS translate originalText into clear, concise, responder-ready English in translatedText (NEVER leave Surigaonon/Cebuano/Tagalog untranslated; if already English, write clear English).',
+      'Example: {"noSpeech":false,"detectedLanguage":"Surigaonon","originalText":"Tabang gari nagdugo an ija ulo","translatedText":"Help please, their head is bleeding."}',
+      'Return ONLY raw JSON.',
     ].join('\n');
 
-    for (const modelName of ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest']) {
-      try {
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    { text: prompt },
-                    {
-                      inlineData: {
-                        mimeType: mimeType || 'audio/mp4',
-                        data: cleanBase64,
-                      },
-                    },
-                  ],
-                },
-              ],
-              generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-            }),
-          }
-        );
+    const gem = await callGeminiJson({
+      parts: [
+        { text: prompt },
+        {
+          inlineData: {
+            mimeType: mimeType || 'audio/mp4',
+            data: cleanBase64,
+          },
+        },
+      ],
+      timeoutMs: 9500,
+    });
 
-        if (resp.ok) {
-          const data = await resp.json();
-          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          const parsed = safeJsonParse(raw);
-          if (parsed?.originalText) {
-            const originalText = String(parsed.originalText).trim();
-            const detectedLanguage = normalizeLanguageLabel(
-              parsed.detectedLanguage || detectEmergencyLanguage(originalText)
-            );
-            const translatedText = parsed.translatedText
-              ? String(parsed.translatedText).trim()
-              : (await detectAndTranslateText(originalText)).translatedText;
-            return {
-              sttConfigured: true,
-              detectedLanguage,
-              originalText,
-              translatedText,
-              provider: modelName,
-            };
-          }
-        } else {
-          const errBody = await resp.text().catch(() => '');
-          console.warn(`[voiceAi] ${modelName} audio HTTP error:`, resp.status, errBody.slice(0, 200));
-        }
-      } catch (err) {
-        console.warn(`[voiceAi] ${modelName} audio error:`, err.message);
+    if (gem?.parsed) {
+      const originalText = String(gem.parsed.originalText || '').trim();
+      if (gem.parsed.noSpeech || !originalText) {
+        return {
+          sttConfigured: true,
+          noSpeech: true,
+          detectedLanguage: null,
+          originalText: '',
+          translatedText: '',
+          provider: gem.modelName,
+        };
       }
+
+      const detectedLanguage = normalizeLanguageLabel(
+        gem.parsed.detectedLanguage || detectEmergencyLanguage(originalText)
+      );
+      let translatedText = String(gem.parsed.translatedText || '').trim();
+
+      // Guard against Gemini echoing original dialect back without translating
+      if (
+        !translatedText ||
+        (detectedLanguage !== 'English' &&
+          translatedText.toLowerCase() === originalText.toLowerCase())
+      ) {
+        const translated = await detectAndTranslateText(originalText);
+        translatedText = translated.translatedText;
+      }
+
+      return {
+        sttConfigured: true,
+        noSpeech: false,
+        detectedLanguage,
+        originalText,
+        translatedText: translatedText || originalText,
+        provider: gem.modelName,
+      };
     }
   }
 
@@ -453,7 +513,7 @@ async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallback
       const model = isGroq ? 'whisper-large-v3' : 'whisper-1';
 
       const buffer = Buffer.from(cleanBase64, 'base64');
-      const ext = mimeType.includes('3gp') ? '3gp' : mimeType.includes('wav') ? 'wav' : 'm4a';
+      const ext = mimeType.includes('3gp') ? '3gp' : mimeType.includes('wav') ? 'wav' : mimeType.includes('webm') ? 'webm' : 'm4a';
       const form = new FormData();
       form.append('file', new Blob([buffer], { type: mimeType || 'audio/mp4' }), `sos.${ext}`);
       form.append('model', model);
@@ -462,11 +522,15 @@ async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallback
         'Campus emergency SOS report in Surigaonon, Cebuano, Filipino Tagalog, or English.'
       );
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${sttKey}` },
-        body: form,
-      });
+      const resp = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${sttKey}` },
+          body: form,
+        },
+        9500
+      );
 
       if (resp.ok) {
         const data = await resp.json();
@@ -475,6 +539,7 @@ async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallback
           const translated = await detectAndTranslateText(originalText);
           return {
             sttConfigured: true,
+            noSpeech: false,
             ...translated,
             provider: isGroq ? 'groq-whisper' : 'openai-whisper',
           };
@@ -490,18 +555,21 @@ async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallback
     const translated = await detectAndTranslateText(fallbackText);
     return {
       sttConfigured: true,
+      noSpeech: false,
       ...translated,
     };
   }
 
-  // 4. No cloud Speech-to-Text API key configured yet
+  // 4. All cloud STT providers failed/timed out or no key configured
   return {
-    sttConfigured: false,
+    sttConfigured: Boolean(process.env.GEMINI_API_KEY || sttKey),
+    noSpeech: false,
     detectedLanguage: null,
     originalText: '',
     translatedText: '',
-    message:
-      'Audio recorded! Add GEMINI_API_KEY (or GROQ_API_KEY / OPENAI_API_KEY) on the server for direct audio-to-text, or use your phone keyboard mic / type below to auto-detect and translate.',
+    message: process.env.GEMINI_API_KEY || sttKey
+      ? 'Could not transcribe audio right now. Please tap Re-record or type your emergency below.'
+      : 'Audio recorded! Add GEMINI_API_KEY (or GROQ_API_KEY / OPENAI_API_KEY) on the server for direct audio-to-text, or type below.',
   };
 }
 

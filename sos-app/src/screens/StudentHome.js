@@ -37,6 +37,28 @@ import OffCampusModal from '../components/OffCampusModal';
 import TransactionSummary from '../components/TransactionSummary';
 import ReportDetail from '../components/ReportDetail';
 
+// Lightweight mono speech preset (~4x smaller & faster upload than HIGH_QUALITY stereo music preset)
+const VOICE_SOS_RECORDING = {
+  ...RecordingPresets.HIGH_QUALITY,
+  sampleRate: 16000,
+  numberOfChannels: 1,
+  bitRate: 32000,
+  android: {
+    outputFormat: 'mpeg4',
+    audioEncoder: 'aac',
+    sampleRate: 16000,
+  },
+  ios: {
+    ...RecordingPresets.HIGH_QUALITY.ios,
+    sampleRate: 16000,
+    audioQuality: 32,
+  },
+  web: {
+    mimeType: 'audio/webm',
+    bitsPerSecond: 32000,
+  },
+};
+
 export default function StudentHome() {
   const { user, logout, socket, updateUser } = useAuth();
   const [reports, setReports] = useState([]);
@@ -51,10 +73,11 @@ export default function StudentHome() {
     detectedLanguage: null,
     isVoiceReport: false,
     manualMode: false,
+    voiceNotice: '',
   });
   const [transcribingSos, setTranscribingSos] = useState(false);
 
-  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const audioRecorder = useAudioRecorder(VOICE_SOS_RECORDING);
   const recorderState = useAudioRecorderState(audioRecorder, 250);
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
@@ -111,6 +134,7 @@ export default function StudentHome() {
   }, []);
 
   useEffect(() => {
+    api.get('/api/health').catch(() => {}); // pre-warm Render server early
     load();
     loadWeather();
     const t = setInterval(load, 20000);
@@ -177,6 +201,7 @@ export default function StudentHome() {
       detectedLanguage: null,
       isVoiceReport: false,
       manualMode: false,
+      voiceNotice: '',
     });
 
   const onSent = (report) => {
@@ -185,13 +210,14 @@ export default function StudentHome() {
     resetDraft();
   };
 
-  const openManualCompose = (note = '') => {
+  const openManualCompose = (note = '', voiceNotice = '') => {
     setVoiceDraft({
       originalText: note,
       translatedText: note,
       detectedLanguage: note ? 'English' : null,
       isVoiceReport: false,
       manualMode: true,
+      voiceNotice,
     });
     setComposing(true);
   };
@@ -217,17 +243,18 @@ export default function StudentHome() {
         playsInSilentMode: true,
       });
 
-      await audioRecorder.prepareToRecordAsync();
+      await audioRecorder.prepareToRecordAsync(VOICE_SOS_RECORDING);
       audioRecorder.record();
       // Refresh GPS silently in background while user speaks
       loadWeather();
     } catch (err) {
       console.warn('[voice] Could not start recording:', err.message);
-      openManualCompose('');
+      openManualCompose('', 'Microphone could not start. Please type your emergency below.');
     }
   };
 
   const stopSosRecordingAndProceed = async () => {
+    const recordedMs = recorderState?.durationMillis || 0;
     setTranscribingSos(true);
     try {
       await audioRecorder.stop();
@@ -236,13 +263,35 @@ export default function StudentHome() {
         playsInSilentMode: true,
       }).catch(() => {});
 
-      const uri = audioRecorder.uri;
-      if (!uri) throw new Error('No audio recorded');
+      const uri = audioRecorder.uri || audioRecorder.getStatus?.()?.url || recorderState?.url;
+      if (!uri) throw new Error('No audio recording file was captured.');
+
+      if (recordedMs > 0 && recordedMs < 400) {
+        setVoiceDraft({
+          originalText: '',
+          translatedText: '',
+          detectedLanguage: null,
+          isVoiceReport: true,
+          manualMode: true,
+          voiceNotice: 'Recording was too short. Tap Re-record to speak clearly, or type below.',
+        });
+        setComposing(true);
+        return;
+      }
+
+      const lowerUri = String(uri).toLowerCase();
+      const mimeType = lowerUri.endsWith('.webm')
+        ? 'audio/webm'
+        : lowerUri.endsWith('.3gp')
+          ? 'audio/3gpp'
+          : lowerUri.endsWith('.wav')
+            ? 'audio/wav'
+            : 'audio/mp4';
 
       const audioBase64 = await audioUriToBase64(uri);
       const res = await api.post('/api/voice/transcribe', {
         audioBase64,
-        mimeType: 'audio/mp4',
+        mimeType,
       });
 
       if (res.sttConfigured && res.originalText) {
@@ -252,6 +301,7 @@ export default function StudentHome() {
           detectedLanguage: res.detectedLanguage || 'English',
           isVoiceReport: true,
           manualMode: false,
+          voiceNotice: '',
         });
       } else {
         setVoiceDraft({
@@ -260,11 +310,17 @@ export default function StudentHome() {
           detectedLanguage: null,
           isVoiceReport: true,
           manualMode: true,
+          voiceNotice: res.noSpeech
+            ? 'No speech was heard clearly. Tap Re-record and speak closer to the mic, or type below.'
+            : res.message || 'Could not transcribe voice clearly. Tap Re-record or type below.',
         });
       }
       setComposing(true);
-    } catch {
-      openManualCompose('');
+    } catch (err) {
+      openManualCompose(
+        '',
+        err?.message || 'Voice transcription could not complete. Tap Re-record or type below.'
+      );
     } finally {
       setTranscribingSos(false);
     }
@@ -1290,6 +1346,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
   const [translatedText, setTranslatedText] = useState('');
   const [detectedLanguage, setDetectedLanguage] = useState(null);
   const [isVoiceReport, setIsVoiceReport] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState('');
   const [editingText, setEditingText] = useState(false);
   const [translating, setTranslating] = useState(false);
 
@@ -1348,6 +1405,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
       setTranslatedText(draft?.translatedText || '');
       setDetectedLanguage(draft?.detectedLanguage || null);
       setIsVoiceReport(Boolean(draft?.isVoiceReport));
+      setVoiceNotice(draft?.voiceNotice || '');
       setEditingText(Boolean(draft?.manualMode) || !draft?.originalText);
       setTranslating(false);
       setCoords(initialCoords || null);
@@ -1364,13 +1422,29 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
     try {
       const res = await api.post('/api/voice/translate', { text: clean });
       if (res.detectedLanguage) setDetectedLanguage(res.detectedLanguage);
-      if (res.translatedText) setTranslatedText(res.translatedText);
+      setTranslatedText(res.translatedText || clean);
+      setVoiceNotice('');
       setEditingText(false);
       return res;
     } catch {
+      setTranslatedText(clean);
+      setEditingText(false);
       return null;
     } finally {
       setTranslating(false);
+    }
+  };
+
+  const handleToggleEdit = async () => {
+    if (editingText) {
+      const clean = originalText.trim();
+      if (clean && !translatedText.trim()) {
+        await translateTextNow(clean);
+        return;
+      }
+      setEditingText(false);
+    } else {
+      setEditingText(true);
     }
   };
 
@@ -1492,14 +1566,24 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
                   </TouchableOpacity>
                 ) : null}
                 <TouchableOpacity
-                  onPress={() => setEditingText((prev) => !prev)}
+                  onPress={handleToggleEdit}
+                  disabled={translating}
                   style={s.voiceActionPill}
                 >
                   <Ionicons name="create-outline" size={14} color={C.forest} style={{ marginRight: 3 }} />
-                  <Text style={s.voiceActionText}>{editingText ? 'Done' : 'Edit'}</Text>
+                  <Text style={s.voiceActionText}>
+                    {translating ? 'Translating...' : editingText ? 'Done' : 'Edit'}
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>
+
+            {voiceNotice ? (
+              <View style={s.voiceNoticeBanner}>
+                <Ionicons name="alert-circle-outline" size={16} color="#B45309" style={{ marginRight: 6 }} />
+                <Text style={s.voiceNoticeText}>{voiceNotice}</Text>
+              </View>
+            ) : null}
 
             {editingText ? (
               <>
@@ -1530,7 +1614,9 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
               </>
             ) : (
               <View>
-                <Text style={s.cleanTranslatedLabel}>TRANSLATED REPORT</Text>
+                <Text style={s.cleanTranslatedLabel}>
+                  {translatedText && detectedLanguage ? 'TRANSLATED REPORT' : 'EMERGENCY DESCRIPTION'}
+                </Text>
                 <Text style={s.cleanTranslatedBody}>
                   {translatedText || originalText || 'No verbal description provided.'}
                 </Text>
@@ -3019,6 +3105,24 @@ const s = StyleSheet.create({
     color: C.sub,
     fontStyle: 'italic',
     lineHeight: 19,
+  },
+  voiceNoticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  voiceNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#92400E',
+    lineHeight: 16,
   },
   antiPrankBanner: {
     flexDirection: 'row',
