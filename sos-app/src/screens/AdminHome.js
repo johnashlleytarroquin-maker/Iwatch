@@ -17,8 +17,8 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useReports } from '../useReports';
-import { useResponsive } from '../responsive';
-import { Avatar, Badge, Btn, Card, Chip, Empty, Field, Header, TabBar } from '../ui';
+import { useResponsive, useKeyboard } from '../responsive';
+import { Avatar, Badge, Btn, Card, Chip, Empty, FadeSlideView, Field, Header, TabBar } from '../ui';
 import { ACTIVE, C, SHADOWS, fmtTime, timeAgo } from '../theme';
 import AlertModal from '../components/AlertModal';
 import ReportDetail from '../components/ReportDetail';
@@ -26,6 +26,7 @@ import ReportList, { sortActive } from '../components/ReportList';
 
 export default function AdminHome() {
   const { user, logout, socket } = useAuth();
+  const { keyboardVisible } = useKeyboard();
   const { reports, loading, reload, patch, alertReport, dismissAlert } = useReports();
   const [tab, setTab] = useState('overview');
   const [stats, setStats] = useState(null);
@@ -89,34 +90,38 @@ export default function AdminHome() {
       />
 
       <View style={{ flex: 1 }}>
-        {tab === 'overview' && (
-          <ReportList
-            data={active}
-            loading={loading}
-            onRefresh={() => {
-              reload();
-              loadStats();
-            }}
-            onPress={(r) => setSelectedId(r.id)}
-            empty="No active campus emergencies at this time."
-            header={<Overview stats={stats} />}
-          />
-        )}
-        {tab === 'approvals' && <Approvals onChanged={loadStats} />}
-        {tab === 'accounts' && <Accounts onChanged={loadStats} />}
-        {tab === 'history' && <History />}
+        <FadeSlideView key={tab} style={{ flex: 1 }}>
+          {tab === 'overview' && (
+            <ReportList
+              data={active}
+              loading={loading}
+              onRefresh={() => {
+                reload();
+                loadStats();
+              }}
+              onPress={(r) => setSelectedId(r.id)}
+              empty="No active campus emergencies at this time."
+              header={<Overview stats={stats} />}
+            />
+          )}
+          {tab === 'approvals' && <Approvals onChanged={loadStats} />}
+          {tab === 'accounts' && <Accounts onChanged={loadStats} />}
+          {tab === 'history' && <History />}
+        </FadeSlideView>
       </View>
 
-      <TabBar
-        active={tab}
-        onChange={setTab}
-        tabs={[
-          { key: 'overview', label: 'Overview', badge: stats?.activeReports || 0 },
-          { key: 'approvals', label: 'Approvals', badge: stats?.pendingResponders || 0 },
-          { key: 'accounts', label: 'Accounts' },
-          { key: 'history', label: 'Audit Log' },
-        ]}
-      />
+      {!keyboardVisible ? (
+        <TabBar
+          active={tab}
+          onChange={setTab}
+          tabs={[
+            { key: 'overview', label: 'Overview', badge: stats?.activeReports || 0 },
+            { key: 'approvals', label: 'Approvals', badge: stats?.pendingResponders || 0 },
+            { key: 'accounts', label: 'Accounts' },
+            { key: 'history', label: 'Audit Log' },
+          ]}
+        />
+      ) : null}
 
       <ReportDetail report={selected} onClose={() => setSelectedId(null)} onChanged={patch} />
       <AlertModal

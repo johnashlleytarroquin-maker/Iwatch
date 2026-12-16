@@ -27,7 +27,7 @@ export default function ReportDetail({
   showStudent = true,
 }) {
   const { user } = useAuth();
-  const { padH, modalMaxWidth, modalMaxHeight, height } = useResponsive();
+  const { padH, modalMaxWidth, modalMaxHeight, modalBottomInset, height } = useResponsive();
   const [busy, setBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
@@ -115,7 +115,7 @@ export default function ReportDetail({
           }
         />
 
-        <ScrollView contentContainerStyle={{ padding: padH, paddingBottom: 48, width: '100%', maxWidth: 680, alignSelf: 'center' }}>
+        <ScrollView contentContainerStyle={{ padding: padH, paddingBottom: modalBottomInset + 32, width: '100%', maxWidth: 680, alignSelf: 'center' }}>
           {/* Status Progression Bar */}
           <View style={s.statusBanner}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>

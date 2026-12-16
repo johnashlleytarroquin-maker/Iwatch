@@ -29,11 +29,11 @@ import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { CAMPUS_CONFIG, EMERGENCY_NUMBER } from '../config';
-import { Avatar, Badge, Btn, Card, Field, Header, TabBar, TOP, TypeIcon } from '../ui';
+import { Avatar, Badge, Btn, Card, FadeSlideView, Field, Header, TabBar, TOP, TypeIcon } from '../ui';
 import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo, timeAgo, typeInfo } from '../theme';
 import { fetchLiveWeather, generateHazardAnalysis, getAiSafetyAdvice } from '../services/weatherAi';
 import { checkCampusGeofence } from '../services/geofence';
-import { useResponsive } from '../responsive';
+import { smoothLayout, useKeyboard, useResponsive } from '../responsive';
 import OffCampusModal from '../components/OffCampusModal';
 import TransactionSummary from '../components/TransactionSummary';
 import ReportDetail from '../components/ReportDetail';
@@ -63,6 +63,7 @@ const VOICE_SOS_RECORDING = {
 export default function StudentHome() {
   const { user, logout, socket, updateUser } = useAuth();
   const { isSmallPhone, isCompactHeight, padH, topInset, sosOuterDiameter } = useResponsive();
+  const { keyboardVisible } = useKeyboard();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('sos'); // 'sos' | 'weather' | 'campus' | 'summary'
@@ -424,21 +425,29 @@ export default function StudentHome() {
 
       {/* Main Content Area Switched by Bottom Tabs */}
       <View style={{ flex: 1 }}>
-        {tab === 'sos' ? (
-          <ScrollView
-            contentContainerStyle={[
-              s.sosDashboardScroll,
-              {
-                paddingHorizontal: padH,
-                width: '100%',
-                maxWidth: 640,
-                alignSelf: 'center',
-              },
-            ]}
-            refreshControl={
-              <RefreshControl refreshing={false} onRefresh={load} tintColor={C.forest} />
-            }
-          >
+        <FadeSlideView key={tab} style={{ flex: 1 }}>
+          {tab === 'sos' ? (
+            <ScrollView
+              contentContainerStyle={[
+                s.sosDashboardScroll,
+                active && {
+                  justifyContent: 'flex-start',
+                  alignItems: 'stretch',
+                },
+                {
+                  paddingHorizontal: padH,
+                  paddingTop: active ? 14 : 18,
+                  paddingBottom: 28,
+                  width: '100%',
+                  maxWidth: 640,
+                  alignSelf: 'center',
+                },
+              ]}
+              showsVerticalScrollIndicator={false}
+              refreshControl={
+                <RefreshControl refreshing={false} onRefresh={load} tintColor={C.forest} />
+              }
+            >
             {loading ? (
               <View style={{ paddingVertical: 40, alignItems: 'center' }}>
                 <ActivityIndicator size="large" color={C.blue} />
@@ -575,29 +584,32 @@ export default function StudentHome() {
             onRefresh={loadWeather}
           />
         ) : (
-          <TransactionSummary
-            reports={reports}
-            loading={loading}
-            onRefresh={load}
-            onSelectReport={(r) => setSelectedReportId(r.id)}
-            isStudent={true}
-            headerTitle="Incident History & Summary"
-            headerSubtitle="One-page summary of all emergency details & status"
-          />
-        )}
+            <TransactionSummary
+              reports={reports}
+              loading={loading}
+              onRefresh={load}
+              onSelectReport={(r) => setSelectedReportId(r.id)}
+              isStudent={true}
+              headerTitle="Incident History & Summary"
+              headerSubtitle="One-page summary of all emergency details & status"
+            />
+          )}
+        </FadeSlideView>
       </View>
 
       {/* Bottom Tab Navigation */}
-      <TabBar
-        active={tab}
-        onChange={setTab}
-        tabs={[
-          { key: 'sos', label: 'SOS', badge: active ? 1 : 0 },
-          { key: 'weather', label: 'AI Weather' },
-          { key: 'campus', label: 'Direct Campus' },
-          { key: 'summary', label: 'History' },
-        ]}
-      />
+      {!keyboardVisible ? (
+        <TabBar
+          active={tab}
+          onChange={setTab}
+          tabs={[
+            { key: 'sos', label: 'SOS', badge: active ? 1 : 0 },
+            { key: 'weather', label: 'AI Weather' },
+            { key: 'campus', label: 'Direct Campus' },
+            { key: 'summary', label: 'History' },
+          ]}
+        />
+      ) : null}
 
       {/* Compose Incident Modal */}
       <ComposeModal
@@ -1296,21 +1308,34 @@ async function audioUriToBase64(uri) {
 
 // Active Incident Display Card
 function ActiveIncidentCard({ report, onCancel, onConfirmLocation }) {
+  const { isCompactHeight } = useResponsive();
   const st = STATUS[report.status] || STATUS.open;
   const t = reportClassificationInfo(report);
   const translatedMsg = report.translatedText || report.note;
+  const pulseDot = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseDot, { toValue: 0.3, duration: 650, useNativeDriver: true }),
+        Animated.timing(pulseDot, { toValue: 1, duration: 650, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulseDot]);
 
   return (
-    <View style={s.activeContainer}>
+    <FadeSlideView style={s.activeContainer}>
       <View style={[s.activeHeader, { backgroundColor: st.color }]}>
         <View style={s.activePulseBadge}>
-          <View style={s.activeBlinkDot} />
+          <Animated.View style={[s.activeBlinkDot, { opacity: pulseDot }]} />
           <Text style={s.activeStatusTitle}>{st.label.toUpperCase()}</Text>
         </View>
         <Text style={s.activeTimer}>Sent {timeAgo(report.createdAt)}</Text>
       </View>
 
-      <View style={s.activeBody}>
+      <View style={[s.activeBody, isCompactHeight && { padding: 14 }]}>
         <View style={s.activeCategoryRow}>
           <View style={[s.activeIconCircle, { backgroundColor: t.bg }]}>
             <TypeIcon typeKey={t.isPending ? 'other' : report.type} size={30} color={t.color} />
@@ -1399,16 +1424,16 @@ function ActiveIncidentCard({ report, onCancel, onConfirmLocation }) {
           outline
           color={C.sub}
           small
-          style={{ marginTop: 14 }}
+          style={{ marginTop: 12 }}
         />
       </View>
-    </View>
+    </FadeSlideView>
   );
 }
 
 // Clean SOS Report Submission & GPS Verification Modal (after SOS Circle voice recording)
 function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSent }) {
-  const { padH, topInset, isSmallPhone } = useResponsive();
+  const { padH, topInset, modalBottomInset, isSmallPhone } = useResponsive();
   const [originalText, setOriginalText] = useState('');
   const [translatedText, setTranslatedText] = useState('');
   const [detectedLanguage, setDetectedLanguage] = useState(null);
@@ -1507,6 +1532,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
   };
 
   const handleToggleEdit = async () => {
+    smoothLayout();
     if (editingText) {
       const clean = originalText.trim();
       if (clean && !translatedText.trim()) {
@@ -1619,7 +1645,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
           ref={scrollViewRef}
           contentContainerStyle={{
             padding: padH,
-            paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 80, 320) : 40,
+            paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 80, 320) : modalBottomInset + 24,
             width: '100%',
             maxWidth: 640,
             alignSelf: 'center',
@@ -1768,7 +1794,10 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
             <View style={[s.siteModeRow, isSmallPhone && { flexDirection: 'column' }]}>
               <TouchableOpacity
                 activeOpacity={0.8}
-                onPress={() => setLocationMode('current')}
+                onPress={() => {
+                  smoothLayout();
+                  setLocationMode('current');
+                }}
                 style={[s.siteModeBtn, locationMode === 'current' && s.siteModeBtnActive]}
               >
                 <Ionicons
@@ -1784,7 +1813,10 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
 
               <TouchableOpacity
                 activeOpacity={0.8}
-                onPress={() => setLocationMode('different')}
+                onPress={() => {
+                  smoothLayout();
+                  setLocationMode('different');
+                }}
                 style={[s.siteModeBtn, locationMode === 'different' && s.siteModeBtnDifferentActive]}
               >
                 <Ionicons
@@ -2380,6 +2412,7 @@ const s = StyleSheet.create({
   },
 
   activeContainer: {
+    width: '100%',
     backgroundColor: '#fff',
     borderRadius: 20,
     borderWidth: 1,

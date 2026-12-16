@@ -15,10 +15,10 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../auth';
 import { useReports } from '../useReports';
-import { Avatar, Badge, Btn, Card, Field, Header, TabBar, TOP } from '../ui';
+import { Avatar, Badge, Btn, Card, FadeSlideView, Field, Header, TabBar, TOP } from '../ui';
 import { ACTIVE, C, SHADOWS, fmtTime } from '../theme';
 import { api, getToken } from '../api';
-import { useResponsive } from '../responsive';
+import { useKeyboard, useResponsive } from '../responsive';
 import AlertModal from '../components/AlertModal';
 import ResponderGroupChat from '../components/ResponderGroupChat';
 import ReportDetail from '../components/ReportDetail';
@@ -30,6 +30,7 @@ import { ResponderService } from '../services/responderService';
 export default function ResponderHome() {
   const { user, logout, socket, updateUser } = useAuth();
   const { isSmallPhone, padH, topInset, modalMaxWidth, modalMaxHeight } = useResponsive();
+  const { keyboardVisible } = useKeyboard();
   const {
     reports,
     loading,
@@ -202,72 +203,76 @@ export default function ResponderHome() {
       </View>
 
       <View style={{ flex: 1 }}>
-        {tab === 'live' ? (
-          <ReportList
-            data={active}
-            loading={loading}
-            onRefresh={reload}
-            onPress={(r) => setSelectedId(r.id)}
-            empty={
-              <View style={s.allClearBox}>
-                <View style={s.allClearIconCircle}>
-                  <Ionicons name="shield-checkmark" size={42} color={C.forest} />
+        <FadeSlideView key={tab} style={{ flex: 1 }}>
+          {tab === 'live' ? (
+            <ReportList
+              data={active}
+              loading={loading}
+              onRefresh={reload}
+              onPress={(r) => setSelectedId(r.id)}
+              empty={
+                <View style={s.allClearBox}>
+                  <View style={s.allClearIconCircle}>
+                    <Ionicons name="shield-checkmark" size={42} color={C.forest} />
+                  </View>
+                  <Text style={s.allClearTitle}>Campus Perimeter All Clear</Text>
+                  <Text style={s.allClearSub}>
+                    No active emergencies reported. You are actively on duty to receive incoming SOS alerts.
+                  </Text>
+                  <View style={s.liveMonitorPill}>
+                    <View style={s.pulseDotGreen} />
+                    <Text style={s.liveMonitorText}>24/7 BACKGROUND MONITORING ACTIVE</Text>
+                  </View>
                 </View>
-                <Text style={s.allClearTitle}>Campus Perimeter All Clear</Text>
-                <Text style={s.allClearSub}>
-                  No active emergencies reported. You are actively on duty to receive incoming SOS alerts.
-                </Text>
-                <View style={s.liveMonitorPill}>
-                  <View style={s.pulseDotGreen} />
-                  <Text style={s.liveMonitorText}>24/7 BACKGROUND MONITORING ACTIVE</Text>
-                </View>
-              </View>
-            }
-          />
-        ) : tab === 'gc' ? (
-          <ResponderGroupChat
-            activeReports={active}
-            prefillReport={gcPrefillReport}
-            onClearPrefill={() => setGcPrefillReport(null)}
-            onReportUpdated={patch}
-            onOpenReport={(rid) => {
-              setSelectedId(rid);
-            }}
-          />
-        ) : tab === 'history' ? (
-          <ReportList
-            data={history}
-            loading={loading}
-            onRefresh={reload}
-            onPress={(r) => setSelectedId(r.id)}
-            empty="No closed reports in archive."
-          />
-        ) : (
-          <TransactionSummary
-            reports={reports}
-            loading={loading}
-            onRefresh={reload}
-            onSelectReport={(r) => setSelectedId(r.id)}
-            isStudent={false}
-            headerTitle="One-Page Transaction Summary"
-            headerSubtitle="Complete overview of all emergency cases, details & statuses"
-          />
-        )}
+              }
+            />
+          ) : tab === 'gc' ? (
+            <ResponderGroupChat
+              activeReports={active}
+              prefillReport={gcPrefillReport}
+              onClearPrefill={() => setGcPrefillReport(null)}
+              onReportUpdated={patch}
+              onOpenReport={(rid) => {
+                setSelectedId(rid);
+              }}
+            />
+          ) : tab === 'history' ? (
+            <ReportList
+              data={history}
+              loading={loading}
+              onRefresh={reload}
+              onPress={(r) => setSelectedId(r.id)}
+              empty="No closed reports in archive."
+            />
+          ) : (
+            <TransactionSummary
+              reports={reports}
+              loading={loading}
+              onRefresh={reload}
+              onSelectReport={(r) => setSelectedId(r.id)}
+              isStudent={false}
+              headerTitle="One-Page Transaction Summary"
+              headerSubtitle="Complete overview of all emergency cases, details & statuses"
+            />
+          )}
+        </FadeSlideView>
       </View>
 
-      <TabBar
-        active={tab}
-        onChange={(nextTab) => {
-          setTab(nextTab);
-          if (nextTab === 'gc') clearGcUnread();
-        }}
-        tabs={[
-          { key: 'live', label: 'Live Alerts', badge: waiting },
-          { key: 'gc', label: 'Group Chat', badge: gcUnread },
-          { key: 'history', label: 'History' },
-          { key: 'summary', label: 'Summary' },
-        ]}
-      />
+      {!keyboardVisible ? (
+        <TabBar
+          active={tab}
+          onChange={(nextTab) => {
+            setTab(nextTab);
+            if (nextTab === 'gc') clearGcUnread();
+          }}
+          tabs={[
+            { key: 'live', label: 'Live Alerts', badge: waiting },
+            { key: 'gc', label: 'Group Chat', badge: gcUnread },
+            { key: 'history', label: 'History' },
+            { key: 'summary', label: 'Summary' },
+          ]}
+        />
+      ) : null}
 
       <ReportDetail
         report={selected}

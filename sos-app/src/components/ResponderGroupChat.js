@@ -17,7 +17,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { Avatar, Btn } from '../ui';
 import { ACTIVE, C, SHADOWS, fmtTime } from '../theme';
-import { useResponsive } from '../responsive';
+import { smoothLayout, useKeyboard, useResponsive } from '../responsive';
 
 export default function ResponderGroupChat({
   activeReports = [],
@@ -28,6 +28,7 @@ export default function ResponderGroupChat({
 }) {
   const { user, socket } = useAuth();
   const { isSmallPhone, padH } = useResponsive();
+  const { keyboardVisible, keyboardHeight } = useKeyboard();
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [onlineResponders, setOnlineResponders] = useState([]);
@@ -40,7 +41,9 @@ export default function ResponderGroupChat({
   const [selectedReportId, setSelectedReportId] = useState(null);
   const [backupLocation, setBackupLocation] = useState('');
   const [acceptingReportId, setAcceptingReportId] = useState(null);
+  const [androidNeedsFallbackPad, setAndroidNeedsFallbackPad] = useState(false);
 
+  const baseHeightRef = useRef(0);
   const scrollRef = useRef(null);
 
   const loadMessages = useCallback(async () => {
@@ -109,6 +112,27 @@ export default function ResponderGroupChat({
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 120);
     }
   }, [loading, messages.length]);
+
+  useEffect(() => {
+    if (keyboardVisible) {
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 140);
+    } else {
+      setAndroidNeedsFallbackPad(false);
+    }
+  }, [keyboardVisible]);
+
+  const handleContainerLayout = (e) => {
+    const h = e?.nativeEvent?.layout?.height || 0;
+    if (!keyboardVisible) {
+      if (h > baseHeightRef.current) baseHeightRef.current = h;
+      return;
+    }
+    if (Platform.OS === 'android' && baseHeightRef.current > 0) {
+      // If MainActivity IME insets already shrunk container, delta is large -> no extra JS pad needed.
+      const shrunk = baseHeightRef.current - h;
+      setAndroidNeedsFallbackPad(shrunk < Math.min(keyboardHeight * 0.35, 80));
+    }
+  };
 
   // Strictly accessible to authorized responder accounts only
   if (user?.role !== 'responder') {
@@ -183,8 +207,14 @@ export default function ResponderGroupChat({
 
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: C.bg }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      onLayout={handleContainerLayout}
+      style={[
+        { flex: 1, backgroundColor: C.bg },
+        Platform.OS === 'android' && keyboardVisible && androidNeedsFallbackPad
+          ? { paddingBottom: keyboardHeight }
+          : null,
+      ]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
     >
       {/* Authorized Responder Channel Status Bar */}
@@ -206,6 +236,7 @@ export default function ResponderGroupChat({
         <TouchableOpacity
           activeOpacity={0.8}
           onPress={() => {
+            smoothLayout();
             setBackupMode((prev) => !prev);
             if (!backupMode && activeReports.length > 0 && !selectedReportId) {
               pickActiveReport(activeReports[0]);

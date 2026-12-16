@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Image,
   Platform,
   StatusBar,
@@ -94,6 +96,37 @@ export function TypeIcon({ typeKey, size = 20, color, style }) {
   }
 }
 
+/**
+ * Smooth hardware-accelerated entrance animation for tab transitions, cards, and panels.
+ */
+export function FadeSlideView({ children, style, duration = 210, offset = 10 }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(offset)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: 0,
+        duration,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [opacity, translateY, duration]);
+
+  return (
+    <Animated.View style={[{ opacity, transform: [{ translateY }] }, style]}>
+      {children}
+    </Animated.View>
+  );
+}
+
 export function Btn({
   title,
   onPress,
@@ -107,46 +140,60 @@ export function Btn({
   style,
   textStyle,
 }) {
-  const { isSmallPhone, bottomInset, padH, topInset } = useResponsive();
+  const { isSmallPhone } = useResponsive();
+  const pressScale = useRef(new Animated.Value(1)).current;
   const off = disabled || loading;
   const isOutline = outline;
+
+  const animateTo = (val) => {
+    Animated.spring(pressScale, {
+      toValue: val,
+      speed: 32,
+      bounciness: 4,
+      useNativeDriver: true,
+    }).start();
+  };
+
   return (
-    <TouchableOpacity
-      activeOpacity={0.78}
-      onPress={onPress}
-      disabled={off}
-      style={[
-        s.btn,
-        small && s.btnSmall,
-        isSmallPhone && { paddingHorizontal: small ? 10 : 14 },
-        isOutline
-          ? { borderColor: color, borderWidth: 1.5, backgroundColor: 'transparent' }
-          : { backgroundColor: color, ...SHADOWS.sm },
-        off && { opacity: 0.5 },
-        style,
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator size="small" color={isOutline ? color : '#fff'} />
-      ) : (
-        <View style={s.btnInner}>
-          {icon ? <View style={s.btnIconLeft}>{icon}</View> : null}
-          <Text
-            style={[
-              s.btnText,
-              small && s.btnTextSmall,
-              isSmallPhone && { fontSize: small ? 12 : 14 },
-              isOutline && { color },
-              !isOutline && (color === C.gold || color === C.amber || color === '#FABC11') && { color: '#0E2012', fontWeight: '900' },
-              textStyle,
-            ]}
-          >
-            {title}
-          </Text>
-          {iconRight ? <View style={s.btnIconRight}>{iconRight}</View> : null}
-        </View>
-      )}
-    </TouchableOpacity>
+    <Animated.View style={[{ transform: [{ scale: pressScale }] }, style]}>
+      <TouchableOpacity
+        activeOpacity={0.84}
+        onPress={onPress}
+        onPressIn={() => !off && animateTo(0.97)}
+        onPressOut={() => animateTo(1)}
+        disabled={off}
+        style={[
+          s.btn,
+          small && s.btnSmall,
+          isSmallPhone && { paddingHorizontal: small ? 10 : 14 },
+          isOutline
+            ? { borderColor: color, borderWidth: 1.5, backgroundColor: 'transparent' }
+            : { backgroundColor: color, ...SHADOWS.sm },
+          off && { opacity: 0.5 },
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator size="small" color={isOutline ? color : '#fff'} />
+        ) : (
+          <View style={s.btnInner}>
+            {icon ? <View style={s.btnIconLeft}>{icon}</View> : null}
+            <Text
+              style={[
+                s.btnText,
+                small && s.btnTextSmall,
+                isSmallPhone && { fontSize: small ? 12 : 14 },
+                isOutline && { color },
+                !isOutline && (color === C.gold || color === C.amber || color === '#FABC11') && { color: '#0E2012', fontWeight: '900' },
+                textStyle,
+              ]}
+            >
+              {title}
+            </Text>
+            {iconRight ? <View style={s.btnIconRight}>{iconRight}</View> : null}
+          </View>
+        )}
+      </TouchableOpacity>
+    </Animated.View>
   );
 }
 
@@ -286,6 +333,57 @@ export function Header({ title, subtitle, right, backAction }) {
   );
 }
 
+function AnimatedTabItem({ t, on, activeColor, icon, onPress, isSmallPhone }) {
+  const scaleAnim = useRef(new Animated.Value(on ? 1.08 : 1)).current;
+
+  useEffect(() => {
+    Animated.spring(scaleAnim, {
+      toValue: on ? 1.08 : 1,
+      speed: 24,
+      bounciness: 8,
+      useNativeDriver: true,
+    }).start();
+  }, [on, scaleAnim]);
+
+  return (
+    <TouchableOpacity style={s.tab} onPress={onPress} activeOpacity={0.7}>
+      <Animated.View
+        style={[
+          s.tabIconWrapper,
+          on && { backgroundColor: activeColor + '14' },
+          { transform: [{ scale: scaleAnim }] },
+        ]}
+      >
+        {icon}
+        {t.badge ? (
+          <View style={[s.tabBadge, { backgroundColor: t.key === 'live' || t.key === 'sos' ? C.red : C.gold }]}>
+            <Text
+              style={[
+                s.tabBadgeText,
+                t.key !== 'live' && t.key !== 'sos' && { color: '#0E2012', fontWeight: '900' },
+              ]}
+            >
+              {t.badge > 99 ? '99+' : t.badge}
+            </Text>
+          </View>
+        ) : null}
+      </Animated.View>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+        style={[
+          s.tabLabel,
+          isSmallPhone && { fontSize: 10 },
+          on ? { color: activeColor, fontWeight: '700' } : { color: C.muted },
+        ]}
+      >
+        {t.label}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
 export function TabBar({ tabs, active, onChange }) {
   const { bottomInset, isSmallPhone } = useResponsive();
   const getTabIcon = (key, on) => {
@@ -322,40 +420,15 @@ export function TabBar({ tabs, active, onChange }) {
           const on = t.key === active;
           const activeColor = t.key === 'live' || t.key === 'sos' ? C.red : C.blue;
           return (
-            <TouchableOpacity
+            <AnimatedTabItem
               key={t.key}
-              style={s.tab}
+              t={t}
+              on={on}
+              activeColor={activeColor}
+              icon={getTabIcon(t.key, on)}
               onPress={() => onChange(t.key)}
-              activeOpacity={0.7}
-            >
-              <View style={[s.tabIconWrapper, on && { backgroundColor: activeColor + '12' }]}>
-                {getTabIcon(t.key, on)}
-                {t.badge ? (
-                  <View style={[s.tabBadge, { backgroundColor: t.key === 'live' || t.key === 'sos' ? C.red : C.gold }]}>
-                    <Text
-                      style={[
-                        s.tabBadgeText,
-                        t.key !== 'live' && t.key !== 'sos' && { color: '#0E2012', fontWeight: '900' },
-                      ]}
-                    >
-                      {t.badge > 99 ? '99+' : t.badge}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
-                style={[
-                  s.tabLabel,
-                  isSmallPhone && { fontSize: 10 },
-                  on ? { color: activeColor, fontWeight: '700' } : { color: C.muted },
-                ]}
-              >
-                {t.label}
-              </Text>
-            </TouchableOpacity>
+              isSmallPhone={isSmallPhone}
+            />
           );
         })}
       </View>

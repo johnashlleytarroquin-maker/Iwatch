@@ -15,7 +15,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { Btn, Field, TOP } from '../ui';
 import { C, SHADOWS } from '../theme';
-import { useResponsive } from '../responsive';
+import { smoothLayout, useResponsive } from '../responsive';
 
 export default function AuthScreen() {
   const { login } = useAuth();
@@ -234,6 +234,7 @@ export default function AuthScreen() {
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={() => {
+              smoothLayout();
               setMode('login');
               setNotice('');
             }}
@@ -246,6 +247,7 @@ export default function AuthScreen() {
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={() => {
+              smoothLayout();
               setMode('register');
               setNotice('');
             }}
