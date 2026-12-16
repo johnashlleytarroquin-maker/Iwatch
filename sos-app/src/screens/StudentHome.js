@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -43,8 +45,18 @@ export default function StudentHome() {
   const [composing, setComposing] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [selectedReportId, setSelectedReportId] = useState(null);
-  const [selectedType, setSelectedType] = useState(null);
-  const [prefilledNote, setPrefilledNote] = useState('');
+  const [voiceDraft, setVoiceDraft] = useState({
+    originalText: '',
+    translatedText: '',
+    detectedLanguage: null,
+    isVoiceReport: false,
+    manualMode: false,
+  });
+  const [transcribingSos, setTranscribingSos] = useState(false);
+
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder, 250);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
 
   // Campus Geofence & Boundary States
   const [userCoords, setUserCoords] = useState(null);
@@ -130,19 +142,157 @@ export default function StudentHome() {
   const selectedReport = reports.find((r) => r.id === selectedReportId) || null;
   const firstName = user?.firstName || user?.name?.trim()?.split(/\s+/)[0] || 'User';
   const geofence = checkCampusGeofence(userCoords);
+  const isRecordingSos = Boolean(recorderState?.isRecording);
+
+  // Pulsing radar wave animation while SOS circle is recording voice
+  useEffect(() => {
+    if (!isRecordingSos) {
+      pulseAnim.setValue(1);
+      return undefined;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.13,
+          duration: 600,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 600,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isRecordingSos, pulseAnim]);
+
+  const resetDraft = () =>
+    setVoiceDraft({
+      originalText: '',
+      translatedText: '',
+      detectedLanguage: null,
+      isVoiceReport: false,
+      manualMode: false,
+    });
 
   const onSent = (report) => {
     setReports((prev) => [report, ...prev.filter((x) => x.id !== report.id)]);
     setComposing(false);
-    setSelectedType(null);
-    setPrefilledNote('');
+    resetDraft();
   };
 
-  const handleQuickTrigger = (typeKey = null, note = '') => {
-    setSelectedType(typeKey);
-    setPrefilledNote(note);
+  const openManualCompose = (note = '') => {
+    setVoiceDraft({
+      originalText: note,
+      translatedText: note,
+      detectedLanguage: note ? 'English' : null,
+      isVoiceReport: false,
+      manualMode: true,
+    });
     setComposing(true);
   };
+
+  const handleQuickTrigger = (_typeKey = null, note = '') => {
+    openManualCompose(note);
+  };
+
+  const startSosVoiceRecording = async () => {
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm?.granted) {
+        Alert.alert(
+          'Microphone Permission Needed',
+          'Opening manual SOS reporting so your emergency alert is not delayed.'
+        );
+        openManualCompose('');
+        return;
+      }
+
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      // Refresh GPS silently in background while user speaks
+      loadWeather();
+    } catch (err) {
+      console.warn('[voice] Could not start recording:', err.message);
+      openManualCompose('');
+    }
+  };
+
+  const stopSosRecordingAndProceed = async () => {
+    setTranscribingSos(true);
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
+
+      const uri = audioRecorder.uri;
+      if (!uri) throw new Error('No audio recorded');
+
+      const audioBase64 = await audioUriToBase64(uri);
+      const res = await api.post('/api/voice/transcribe', {
+        audioBase64,
+        mimeType: 'audio/mp4',
+      });
+
+      if (res.sttConfigured && res.originalText) {
+        setVoiceDraft({
+          originalText: res.originalText,
+          translatedText: res.translatedText || res.originalText,
+          detectedLanguage: res.detectedLanguage || 'English',
+          isVoiceReport: true,
+          manualMode: false,
+        });
+      } else {
+        setVoiceDraft({
+          originalText: '',
+          translatedText: '',
+          detectedLanguage: null,
+          isVoiceReport: true,
+          manualMode: true,
+        });
+      }
+      setComposing(true);
+    } catch {
+      openManualCompose('');
+    } finally {
+      setTranscribingSos(false);
+    }
+  };
+
+  const cancelSosRecording = async () => {
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    } catch {}
+  };
+
+  const switchRecordingToManual = async () => {
+    await cancelSosRecording();
+    openManualCompose('');
+  };
+
+  const handleSosCirclePress = () => {
+    if (transcribingSos) return;
+    if (isRecordingSos) {
+      stopSosRecordingAndProceed();
+    } else {
+      startSosVoiceRecording();
+    }
+  };
+
+  const recSeconds = Math.floor((recorderState?.durationMillis || 0) / 1000);
+  const recTimer = `${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, '0')}`;
 
   const cancelAlert = () =>
     Alert.alert(
@@ -222,24 +372,90 @@ export default function StudentHome() {
               <ActiveIncidentCard report={active} onCancel={cancelAlert} />
             ) : (
               <View style={s.sosHeroContainer}>
-                <View style={s.sosOuterRing3}>
-                  <View style={s.sosOuterRing2}>
-                    <View style={s.sosOuterRing1}>
+                <Animated.View
+                  style={[
+                    s.sosOuterRing3,
+                    isRecordingSos && {
+                      transform: [{ scale: pulseAnim }],
+                      backgroundColor: 'rgba(220, 38, 38, 0.14)',
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      s.sosOuterRing2,
+                      isRecordingSos && { backgroundColor: 'rgba(220, 38, 38, 0.22)' },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        s.sosOuterRing1,
+                        isRecordingSos && { backgroundColor: 'rgba(220, 38, 38, 0.34)' },
+                      ]}
+                    >
                       <TouchableOpacity
                         activeOpacity={0.82}
-                        onPress={() => handleQuickTrigger(null)}
-                        style={s.sosMainBtn}
+                        onPress={handleSosCirclePress}
+                        disabled={transcribingSos}
+                        style={[
+                          s.sosMainBtn,
+                          isRecordingSos && { borderColor: '#FCA5A5', backgroundColor: '#B91C1C' },
+                        ]}
                       >
-                        <MaterialCommunityIcons name="broadcast" size={36} color="#FFF1F2" />
-                        <Text style={s.sosMainText}>SOS</Text>
-                        <Text style={s.sosSubText}>TAP FOR HELP</Text>
+                        {transcribingSos ? (
+                          <>
+                            <ActivityIndicator size="large" color="#fff" />
+                            <Text style={s.sosRecTimerText}>PROCESSING</Text>
+                            <Text style={s.sosSubText}>TRANSLATING...</Text>
+                          </>
+                        ) : isRecordingSos ? (
+                          <>
+                            <Ionicons name="mic" size={38} color="#FFF1F2" />
+                            <Text style={s.sosRecTimerText}>{recTimer}</Text>
+                            <Text style={s.sosSubText}>TAP TO SEND</Text>
+                          </>
+                        ) : (
+                          <>
+                            <MaterialCommunityIcons name="broadcast" size={36} color="#FFF1F2" />
+                            <Text style={s.sosMainText}>SOS</Text>
+                            <Text style={s.sosSubText}>TAP &amp; SPEAK</Text>
+                          </>
+                        )}
                       </TouchableOpacity>
                     </View>
                   </View>
-                </View>
-                <Text style={s.sosNotice}>
-                  Pressing SOS instantly transmits your GPS location and alerts all on-duty campus safety officers.
-                </Text>
+                </Animated.View>
+
+                {transcribingSos ? (
+                  <Text style={s.sosNotice}>
+                    Transcribing your voice and translating automatically...
+                  </Text>
+                ) : isRecordingSos ? (
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={[s.sosNotice, { color: C.red, fontWeight: '700' }]}>
+                      Listening (Cebuano, Surigaonon, Tagalog, or English)... Tap circle when done.
+                    </Text>
+                    <View style={s.recControlRow}>
+                      <TouchableOpacity onPress={cancelSosRecording} style={s.recSecondaryBtn}>
+                        <Ionicons name="close-circle-outline" size={16} color={C.sub} style={{ marginRight: 4 }} />
+                        <Text style={s.recSecondaryText}>Cancel</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={switchRecordingToManual} style={s.recSecondaryBtn}>
+                        <Ionicons name="create-outline" size={16} color={C.forest} style={{ marginRight: 4 }} />
+                        <Text style={[s.recSecondaryText, { color: C.forest }]}>Type Manually</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={s.sosNotice}>
+                      Tap SOS and speak to report your emergency with automatic GPS lock &amp; translation.
+                    </Text>
+                    <TouchableOpacity onPress={() => openManualCompose('')} style={s.manualSosLink}>
+                      <Text style={s.manualSosLinkText}>Can&apos;t speak? Report manually</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             )}
           </ScrollView>
@@ -286,12 +502,15 @@ export default function StudentHome() {
       {/* Compose Incident Modal */}
       <ComposeModal
         visible={composing}
-        initialType={selectedType}
-        initialNote={prefilledNote}
+        draft={voiceDraft}
+        initialCoords={userCoords}
+        onReRecord={() => {
+          setComposing(false);
+          setTimeout(() => startSosVoiceRecording(), 220);
+        }}
         onClose={() => {
           setComposing(false);
-          setSelectedType(null);
-          setPrefilledNote('');
+          resetDraft();
         }}
         onSent={onSent}
       />
@@ -1065,27 +1284,21 @@ function ActiveIncidentCard({ report, onCancel }) {
   );
 }
 
-// Modal for Voice-Based SOS Reporting, Auto-Translation & Specific Location Confirmation
-function ComposeModal({ visible, initialNote, onClose, onSent }) {
-  const [loc, setLoc] = useState('');
-  const [originalText, setOriginalText] = useState(initialNote || '');
+// Clean SOS Report Submission & GPS Verification Modal (after SOS Circle voice recording)
+function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSent }) {
+  const [originalText, setOriginalText] = useState('');
   const [translatedText, setTranslatedText] = useState('');
   const [detectedLanguage, setDetectedLanguage] = useState(null);
   const [isVoiceReport, setIsVoiceReport] = useState(false);
-  const [manualMode, setManualMode] = useState(Boolean(initialNote));
-  const [transcribing, setTranscribing] = useState(false);
-  const [voiceHint, setVoiceHint] = useState('');
+  const [editingText, setEditingText] = useState(false);
+  const [translating, setTranslating] = useState(false);
 
-  const [coords, setCoords] = useState(null);
-  const [gps, setGps] = useState('idle'); // idle | loading | ok | denied | failed
+  const [coords, setCoords] = useState(initialCoords || null);
+  const [gps, setGps] = useState(initialCoords ? 'ok' : 'idle'); // idle | loading | ok | denied | failed
   const [sending, setSending] = useState(false);
   const [offCampusModalOpen, setOffCampusModalOpen] = useState(false);
 
-  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recorderState = useAudioRecorderState(audioRecorder, 250);
-
   const scrollViewRef = useRef(null);
-  const locInputRef = useRef(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
@@ -1110,18 +1323,12 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
     };
   }, []);
 
-  const scrollToInput = (yOffset) => {
-    setTimeout(() => {
-      scrollViewRef.current?.scrollTo({ y: yOffset, animated: true });
-    }, 100);
-  };
-
   const getGps = useCallback(async () => {
-    setGps('loading');
+    setGps((prev) => (prev === 'ok' ? 'ok' : 'loading'));
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        setGps('denied');
+        if (!initialCoords) setGps('denied');
         return;
       }
       const pos = await Promise.race([
@@ -1131,131 +1338,45 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
       setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy });
       setGps('ok');
     } catch {
-      setGps('failed');
+      if (!initialCoords) setGps('failed');
     }
-  }, []);
+  }, [initialCoords]);
 
   useEffect(() => {
     if (visible) {
-      setLoc('');
-      setOriginalText(initialNote || '');
-      setTranslatedText(initialNote ? initialNote : '');
-      setDetectedLanguage(initialNote ? 'English' : null);
-      setIsVoiceReport(false);
-      setManualMode(Boolean(initialNote));
-      setTranscribing(false);
-      setVoiceHint('');
-      setCoords(null);
+      setOriginalText(draft?.originalText || '');
+      setTranslatedText(draft?.translatedText || '');
+      setDetectedLanguage(draft?.detectedLanguage || null);
+      setIsVoiceReport(Boolean(draft?.isVoiceReport));
+      setEditingText(Boolean(draft?.manualMode) || !draft?.originalText);
+      setTranslating(false);
+      setCoords(initialCoords || null);
+      setGps(initialCoords ? 'ok' : 'loading');
       setOffCampusModalOpen(false);
       getGps();
-    } else if (recorderState?.isRecording) {
-      audioRecorder.stop().catch(() => {});
     }
-  }, [visible, initialNote, getGps]);
-
-  const startVoiceRecording = async () => {
-    setVoiceHint('');
-    try {
-      const perm = await requestRecordingPermissionsAsync();
-      if (!perm?.granted) {
-        Alert.alert(
-          'Microphone Permission Needed',
-          'Microphone permission is required for voice reporting. Switching to manual reporting so your SOS is not delayed.'
-        );
-        setManualMode(true);
-        return;
-      }
-
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
-
-      await audioRecorder.prepareToRecordAsync();
-      audioRecorder.record();
-    } catch (err) {
-      console.warn('[voice] Could not start recording:', err.message);
-      setManualMode(true);
-      setVoiceHint('Could not access microphone. You can speak via your keyboard mic or type below.');
-    }
-  };
-
-  const stopAndTranscribe = async () => {
-    setTranscribing(true);
-    setVoiceHint('');
-    try {
-      await audioRecorder.stop();
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      }).catch(() => {});
-
-      const uri = audioRecorder.uri;
-      if (!uri) {
-        throw new Error('No audio captured.');
-      }
-
-      const audioBase64 = await audioUriToBase64(uri);
-      const res = await api.post('/api/voice/transcribe', {
-        audioBase64,
-        mimeType: Platform.OS === 'ios' ? 'audio/mp4' : 'audio/mp4',
-        fallbackText: originalText.trim(),
-      });
-
-      if (res.sttConfigured && res.originalText) {
-        setIsVoiceReport(true);
-        setOriginalText(res.originalText);
-        setTranslatedText(res.translatedText || res.originalText);
-        setDetectedLanguage(res.detectedLanguage || 'English');
-        setVoiceHint('Voice transcribed and translated! Please confirm the specific emergency location below.');
-        setTimeout(() => locInputRef.current?.focus(), 250);
-      } else {
-        setManualMode(true);
-        setIsVoiceReport(true);
-        setVoiceHint(
-          res.message ||
-            'Audio captured! Tap the microphone on your keyboard or type what happened, then tap Auto-Translate.'
-        );
-      }
-    } catch (err) {
-      setManualMode(true);
-      setVoiceHint(
-        'Voice transcription unavailable right now — please type or use your keyboard mic below so your SOS is not delayed.'
-      );
-    } finally {
-      setTranscribing(false);
-    }
-  };
+  }, [visible, draft, initialCoords, getGps]);
 
   const translateTextNow = async (textToTranslate = originalText) => {
     const clean = String(textToTranslate || '').trim();
     if (!clean) return null;
-    setTranscribing(true);
+    setTranslating(true);
     try {
       const res = await api.post('/api/voice/translate', { text: clean });
       if (res.detectedLanguage) setDetectedLanguage(res.detectedLanguage);
       if (res.translatedText) setTranslatedText(res.translatedText);
+      setEditingText(false);
       return res;
     } catch {
       return null;
     } finally {
-      setTranscribing(false);
+      setTranslating(false);
     }
   };
 
   const geofence = checkCampusGeofence(coords);
 
   const send = async (forceOffCampus = false) => {
-    if (!loc.trim()) {
-      Alert.alert(
-        'Specific Location Required',
-        'Please specify your exact location (building, floor, or room) so responders can reach you quickly.'
-      );
-      locInputRef.current?.focus();
-      return;
-    }
-
-    // If GPS is locked and user is outside the SNSU boundary, show 911 fallback modal
     if (coords && !geofence.isInsideCampus && !forceOffCampus) {
       setOffCampusModalOpen(true);
       return;
@@ -1267,7 +1388,6 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
       let finalTranslated = translatedText.trim();
       let finalLang = detectedLanguage;
 
-      // Auto-translate on submit if user typed or edited original text without pressing translate first
       if (finalOriginal && (!finalTranslated || !finalLang)) {
         const res = await translateTextNow(finalOriginal);
         if (res) {
@@ -1279,7 +1399,7 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
       const finalLat = coords?.lat;
       const finalLng = coords?.lng;
       const { report } = await api.post('/api/reports', {
-        locationText: loc.trim(),
+        locationText: '',
         lat: finalLat,
         lng: finalLng,
         note: (finalTranslated || finalOriginal).trim(),
@@ -1300,22 +1420,27 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
     }
   };
 
-  const canSend = loc.trim().length > 0 && !recorderState?.isRecording && !transcribing;
-  const elapsedSec = Math.floor((recorderState?.durationMillis || 0) / 1000);
-  const mins = Math.floor(elapsedSec / 60);
-  const secs = String(elapsedSec % 60).padStart(2, '0');
+  const canSend =
+    !sending &&
+    !translating &&
+    (Boolean(coords) || Boolean(originalText.trim()) || Boolean(translatedText.trim()));
 
   const gpsBadge = {
-    loading: { text: 'Acquiring GPS location...', color: C.amber, icon: 'navigate-circle-outline' },
+    loading: { text: 'Locking GPS coordinates...', color: C.amber, icon: 'navigate-circle-outline' },
     ok: {
       text: `GPS coordinates locked ${coords?.acc ? `(${Math.round(coords.acc)}m)` : ''}`,
       color: C.green,
       icon: 'checkmark-circle',
     },
-    denied: { text: 'GPS access denied — please specify location below', color: C.red, icon: 'warning' },
-    failed: { text: 'GPS signal weak — please specify location below', color: C.amber, icon: 'warning' },
-    idle: { text: 'Requesting location...', color: C.sub, icon: 'navigate-outline' },
+    denied: { text: 'GPS permission denied — allow location for accuracy', color: C.red, icon: 'warning' },
+    failed: { text: 'GPS signal weak — tap Retry', color: C.amber, icon: 'warning' },
+    idle: { text: 'Requesting GPS lock...', color: C.sub, icon: 'navigate-outline' },
   }[gps];
+
+  const hasSeparateOriginal =
+    Boolean(originalText.trim()) &&
+    Boolean(translatedText.trim()) &&
+    originalText.trim().toLowerCase() !== translatedText.trim().toLowerCase();
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -1328,8 +1453,8 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
             <Ionicons name="close" size={24} color={C.text} />
           </TouchableOpacity>
           <View style={{ flex: 1, alignItems: 'center' }}>
-            <Text style={s.modalTitle}>VOICE SOS &amp; DISPATCH</Text>
-            <Text style={s.modalSub}>Speak Cebuano, Surigaonon, Tagalog, or English</Text>
+            <Text style={s.modalTitle}>SOS REPORT SUMMARY</Text>
+            <Text style={s.modalSub}>Review &amp; transmit emergency alert</Text>
           </View>
           <View style={{ width: 36 }} />
         </View>
@@ -1338,130 +1463,92 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
           ref={scrollViewRef}
           contentContainerStyle={{
             padding: 20,
-            paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 80, 360) : 44,
+            paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 80, 320) : 40,
           }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         >
-          {/* Step 1: Voice Recording & Automatic Translation */}
-          <Text style={s.inputStepTitle}>1. DESCRIBE EMERGENCY BY VOICE (AUTO-TRANSLATED)</Text>
+          {/* Clean Voice Transcription & Translation Card */}
+          <View style={s.translationResultCard}>
+            <View style={s.voiceSummaryTopRow}>
+              <View style={s.detectedLangBadge}>
+                <Ionicons
+                  name={isVoiceReport ? 'mic' : 'language'}
+                  size={13}
+                  color={C.forest}
+                  style={{ marginRight: 5 }}
+                />
+                <Text style={s.detectedLangText}>
+                  {detectedLanguage ? `${detectedLanguage} • Auto-Translated` : 'Emergency Details'}
+                </Text>
+              </View>
 
-          <View style={s.voiceCard}>
-            {recorderState?.isRecording ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={stopAndTranscribe}
-                style={s.micBtnRecording}
-              >
-                <View style={s.recordingDot} />
-                <Ionicons name="stop-circle" size={32} color="#fff" />
-                <Text style={s.micBtnTitle}>STOP &amp; TRANSLATE ({mins}:{secs})</Text>
-                <Text style={s.micBtnSub}>Tap when finished speaking</Text>
-              </TouchableOpacity>
+              <View style={s.voiceQuickActions}>
+                {onReRecord ? (
+                  <TouchableOpacity onPress={onReRecord} style={s.voiceActionPill}>
+                    <Ionicons name="mic-outline" size={14} color={C.red} style={{ marginRight: 3 }} />
+                    <Text style={[s.voiceActionText, { color: C.red }]}>Re-record</Text>
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity
+                  onPress={() => setEditingText((prev) => !prev)}
+                  style={s.voiceActionPill}
+                >
+                  <Ionicons name="create-outline" size={14} color={C.forest} style={{ marginRight: 3 }} />
+                  <Text style={s.voiceActionText}>{editingText ? 'Done' : 'Edit'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {editingText ? (
+              <>
+                <Field
+                  label="Emergency Description (Cebuano, Surigaonon, Tagalog, or English)"
+                  value={originalText}
+                  onChangeText={(val) => {
+                    setOriginalText(val);
+                    if (translatedText) setTranslatedText('');
+                  }}
+                  placeholder="Type or use keyboard mic to describe the emergency..."
+                  multiline
+                  maxLength={600}
+                  style={{ minHeight: 72, textAlignVertical: 'top' }}
+                />
+
+                {originalText.trim() ? (
+                  <Btn
+                    title={translating ? 'Translating...' : 'Translate & Save'}
+                    onPress={() => translateTextNow(originalText)}
+                    outline
+                    color={C.forest}
+                    small
+                    loading={translating}
+                    icon={<Ionicons name="sparkles-outline" size={15} color={C.forest} />}
+                  />
+                ) : null}
+              </>
             ) : (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={startVoiceRecording}
-                disabled={transcribing}
-                style={[s.micBtnIdle, transcribing && { opacity: 0.65 }]}
-              >
-                {transcribing ? (
-                  <>
-                    <ActivityIndicator size="large" color="#fff" />
-                    <Text style={s.micBtnTitle}>TRANSCRIBING &amp; TRANSLATING...</Text>
-                    <Text style={s.micBtnSub}>Detecting Cebuano, Surigaonon, Tagalog, or English</Text>
-                  </>
-                ) : (
-                  <>
-                    <Ionicons name="mic" size={34} color="#fff" />
-                    <Text style={s.micBtnTitle}>
-                      {originalText ? 'TAP TO RE-RECORD VOICE' : 'TAP TO SPEAK EMERGENCY'}
-                    </Text>
-                    <Text style={s.micBtnSub}>
-                      Language is automatically detected &amp; translated for responders
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            )}
+              <View>
+                <Text style={s.cleanTranslatedLabel}>TRANSLATED REPORT</Text>
+                <Text style={s.cleanTranslatedBody}>
+                  {translatedText || originalText || 'No verbal description provided.'}
+                </Text>
 
-            <TouchableOpacity
-              onPress={() => setManualMode((prev) => !prev)}
-              style={s.manualToggleBtn}
-              activeOpacity={0.7}
-            >
-              <Ionicons
-                name={manualMode ? 'mic-outline' : 'create-outline'}
-                size={15}
-                color={C.forest}
-                style={{ marginRight: 6 }}
-              />
-              <Text style={s.manualToggleText}>
-                {manualMode
-                  ? 'Hide manual description box'
-                  : "Can't speak? Type or use keyboard mic manually"}
-              </Text>
-            </TouchableOpacity>
+                {hasSeparateOriginal ? (
+                  <View style={s.cleanOriginalWrap}>
+                    <Text style={s.cleanOriginalLabel}>
+                      ORIGINAL ({(detectedLanguage || 'VOICE').toUpperCase()})
+                    </Text>
+                    <Text style={s.cleanOriginalBody}>&ldquo;{originalText}&rdquo;</Text>
+                  </View>
+                ) : null}
+              </View>
+            )}
           </View>
 
-          {voiceHint ? (
-            <View style={s.voiceHintBox}>
-              <Ionicons name="information-circle" size={16} color={C.forest} style={{ marginRight: 6, marginTop: 1 }} />
-              <Text style={s.voiceHintText}>{voiceHint}</Text>
-            </View>
-          ) : null}
-
-          {/* Detected Language, Original Transcription & Translated Report */}
-          {(manualMode || originalText || translatedText) ? (
-            <View style={s.translationResultCard}>
-              {detectedLanguage ? (
-                <View style={s.detectedLangBadge}>
-                  <Ionicons name="language" size={14} color={C.forest} style={{ marginRight: 5 }} />
-                  <Text style={s.detectedLangText}>Detected Language: {detectedLanguage}</Text>
-                </View>
-              ) : null}
-
-              <Field
-                label="Original Emergency Report / Transcription"
-                value={originalText}
-                onChangeText={(val) => {
-                  setOriginalText(val);
-                  if (translatedText) setTranslatedText('');
-                }}
-                placeholder="Speak via mic above, or type in Cebuano, Surigaonon, Tagalog, or English..."
-                multiline
-                maxLength={600}
-                style={{ minHeight: 68, textAlignVertical: 'top' }}
-                onFocus={() => scrollToInput(180)}
-              />
-
-              {originalText.trim() ? (
-                <Btn
-                  title={transcribing ? 'Translating...' : 'Detect Language & Auto-Translate'}
-                  onPress={() => translateTextNow(originalText)}
-                  outline
-                  color={C.forest}
-                  small
-                  loading={transcribing}
-                  icon={<Ionicons name="sparkles-outline" size={15} color={C.forest} />}
-                  style={{ marginBottom: 12 }}
-                />
-              ) : null}
-
-              {translatedText ? (
-                <View style={s.translatedPreviewBox}>
-                  <Text style={s.translatedPreviewLabel}>TRANSLATED REPORT (FOR RESPONDERS)</Text>
-                  <Text style={s.translatedPreviewText}>{translatedText}</Text>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-
-          {/* Step 2: Ask for Specific Emergency Location (Required) */}
-          <Text style={[s.inputStepTitle, { marginTop: 16 }]}>
-            2. CONFIRM SPECIFIC EMERGENCY LOCATION (REQUIRED)
-          </Text>
+          {/* Automatic GPS Location Lock (No manual room/building field required) */}
+          <Text style={[s.inputStepTitle, { marginTop: 14 }]}>GPS LOCATION LOCK</Text>
           <View style={s.gpsBox}>
             <Ionicons name={gpsBadge.icon} size={20} color={gpsBadge.color} style={{ marginRight: 8 }} />
             <Text style={[s.gpsStatusText, { color: gpsBadge.color }]}>{gpsBadge.text}</Text>
@@ -1501,22 +1588,12 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
             </View>
           ) : null}
 
-          <Field
-            ref={locInputRef}
-            label="Specific Location (Building, Floor, Room)"
-            value={loc}
-            onChangeText={setLoc}
-            placeholder="e.g. Science Building, 3rd Floor, Room 302"
-            maxLength={200}
-            onFocus={() => scrollToInput(340)}
-          />
-
           {/* Anti-Prank Ordinance Warning Banner */}
           <View style={s.antiPrankBanner}>
             <Ionicons name="warning-outline" size={20} color="#DC2626" style={{ marginRight: 8, marginTop: 2 }} />
             <View style={{ flex: 1 }}>
               <Text style={s.antiPrankText}>
-                Fake, prank, and test emergency reports are strictly prohibited in accordance with the Anti-Prank Call Ordinance of the Provincial Government of Surigao del Norte. Any individual found making false or misleading emergency reports may face legal consequences, penalties, and other sanctions as provided by applicable laws and local ordinances.
+                Fake, prank, and test emergency reports are strictly prohibited under the Anti-Prank Call Ordinance of Surigao del Norte and may result in legal sanctions.
               </Text>
             </View>
           </View>
@@ -1531,11 +1608,6 @@ function ComposeModal({ visible, initialNote, onClose, onSent }) {
             icon={<Ionicons name="warning" size={20} color="#fff" />}
             style={{ paddingVertical: 16, marginTop: 12, ...SHADOWS.glow(C.red) }}
           />
-          {!loc.trim() ? (
-            <Text style={s.modalHelpText}>
-              Please enter the specific emergency location above before submitting.
-            </Text>
-          ) : null}
         </ScrollView>
 
         {/* Intelligent 911 Fallback Modal when triggered outside campus */}
@@ -2845,6 +2917,107 @@ const s = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: C.text,
+    lineHeight: 19,
+  },
+  sosRecTimerText: {
+    color: '#fff',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: 1,
+    marginTop: 4,
+  },
+  recControlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    marginTop: 14,
+  },
+  recSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    ...SHADOWS.sm,
+  },
+  recSecondaryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: C.sub,
+  },
+  manualSosLink: {
+    marginTop: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  manualSosLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: C.forest,
+    textDecorationLine: 'underline',
+  },
+  voiceSummaryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  voiceQuickActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  voiceActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.bg,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  voiceActionText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: C.forest,
+  },
+  cleanTranslatedLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: C.forest,
+    letterSpacing: 0.6,
+    marginBottom: 4,
+  },
+  cleanTranslatedBody: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: C.text,
+    lineHeight: 24,
+  },
+  cleanOriginalWrap: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: C.borderLight,
+  },
+  cleanOriginalLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: C.muted,
+    letterSpacing: 0.5,
+    marginBottom: 3,
+  },
+  cleanOriginalBody: {
+    fontSize: 13.5,
+    color: C.sub,
+    fontStyle: 'italic',
     lineHeight: 19,
   },
   antiPrankBanner: {

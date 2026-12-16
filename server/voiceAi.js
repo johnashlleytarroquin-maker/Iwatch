@@ -380,9 +380,9 @@ async function processVoiceAudio({ audioBase64, mimeType = 'audio/mp4', fallback
       'Listen carefully to this campus emergency voice recording from Surigao del Norte, Philippines.',
       'The speaker may be speaking in Surigaonon, Cebuano, Filipino (Tagalog), or English.',
       'Tasks:',
-      '1. Transcribe the spoken audio verbatim in originalText using the original spoken language/dialect.',
+      '1. Transcribe the spoken emergency clearly in originalText using the original spoken language/dialect (omit filler sounds like "uh", "um", "ah").',
       '2. Identify the spoken language strictly as one of: "Surigaonon", "Cebuano", "Filipino (Tagalog)", or "English".',
-      '3. Translate originalText into clear, concise English in translatedText for emergency responders (if already English, keep clear English).',
+      '3. Translate originalText into clear, concise, responder-ready English in translatedText (if already English, keep clear English).',
       'Return ONLY raw JSON with keys: detectedLanguage, originalText, translatedText.',
     ].join('\n');
 
