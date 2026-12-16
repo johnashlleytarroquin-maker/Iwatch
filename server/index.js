@@ -996,6 +996,178 @@ app.get('/api/admin/history', auth, role('admin'), wrap(async (req, res) => {
   res.json({ history });
 }));
 
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatManilaDate(iso) {
+  if (!iso) return '—';
+  const raw = String(iso).trim();
+  const norm = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  const hasTz = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(norm);
+  const d = new Date(hasTz ? norm : norm + 'Z');
+  if (Number.isNaN(d.getTime())) return '—';
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Manila',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).formatToParts(d);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    return `${get('month')} ${get('day')}, ${get('year')} – ${get('hour')}:${get('minute')} ${get('dayPeriod')}`;
+  } catch {
+    return d.toISOString();
+  }
+}
+
+function cleanLocationForPrint(r) {
+  const raw = r.confirmedLocation || r.locationText || '';
+  const cleaned = String(raw)
+    .replace(/\s*\[SNSU Campus:[^\]]*\]/gi, '')
+    .replace(/\s*\[Off-Campus:[^\]]*\]/gi, '')
+    .replace(/\s*\(Emergency away from caller GPS\)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'Campus Location';
+}
+
+const PRINT_TYPE_LABELS = {
+  medical: 'Medical Emergency',
+  fire: 'Fire & Smoke',
+  fight: 'Physical Threat',
+  accident: 'Accident / Hazard',
+  harassment: 'Harassment / Safety',
+  other: 'General Emergency',
+};
+
+const PRINT_STATUS_LABELS = {
+  open: 'Waiting for Responder',
+  acknowledged: 'Dispatched & Received',
+  on_the_way: 'Responder En Route',
+  resolved: 'Resolved',
+  cancelled: 'Cancelled',
+};
+
+// Printable HTML Incident Report Table for Administrators (Name, Type of Emergency, Location, Status, Date)
+app.get('/api/admin/reports/print-view', wrap(async (req, res) => {
+  const headerToken = (req.headers.authorization || '').startsWith('Bearer ')
+    ? req.headers.authorization.slice(7)
+    : null;
+  const token = headerToken || req.query.token;
+  if (!token) return res.status(401).send('Authentication required.');
+
+  let adminUser = null;
+  try {
+    const p = jwt.verify(String(token), JWT_SECRET);
+    adminUser = await findUserById(p.id);
+  } catch {
+    return res.status(401).send('Invalid or expired session token.');
+  }
+  if (!adminUser || adminUser.status !== 'approved' || adminUser.role !== 'admin') {
+    return res.status(403).send('Administrator access required.');
+  }
+
+  const statusFilter = String(req.query.status || 'all').toLowerCase();
+  const allReports = await getReports({ scope: 'all' });
+  const filtered = allReports.filter((r) => {
+    if (statusFilter === 'active') return ACTIVE.includes(r.status);
+    if (statusFilter === 'resolved') return r.status === 'resolved';
+    if (statusFilter === 'cancelled') return r.status === 'cancelled';
+    return true;
+  });
+
+  const rowsHtml = filtered.length
+    ? filtered
+        .map((r) => {
+          const typeLabel =
+            r.classifiedByResponder === false
+              ? 'Pending Classification'
+              : PRINT_TYPE_LABELS[r.type] || 'General Emergency';
+          const statusLabel = PRINT_STATUS_LABELS[r.status] || r.status;
+          const loc = cleanLocationForPrint(r);
+          const dateStr = formatManilaDate(r.createdAt);
+          return `<tr>
+            <td>${escapeHtml(r.studentName || 'Unknown User')}</td>
+            <td>${escapeHtml(typeLabel)}</td>
+            <td>${escapeHtml(loc)}</td>
+            <td><span class="status-pill status-${escapeHtml(r.status)}">${escapeHtml(statusLabel)}</span></td>
+            <td>${escapeHtml(dateStr)}</td>
+          </tr>`;
+        })
+        .join('\n')
+    : `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:24px;">No incident reports found for this filter.</td></tr>`;
+
+  const generatedAt = formatManilaDate(new Date().toISOString());
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IWatch Printable Incident Report</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 24px; color: #0e2012; background: #fff; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 2px solid #24652b; flex-wrap: wrap; }
+    .brand h1 { margin: 0; font-size: 20px; color: #24652b; }
+    .brand p { margin: 4px 0 0; font-size: 12px; color: #506855; }
+    .print-btn { background: #24652b; color: #fff; border: none; border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: #506855; margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { background: #24652b; color: #fff; text-align: left; padding: 10px 12px; font-weight: 700; border: 1px solid #1b4f22; }
+    td { padding: 9px 12px; border: 1px solid #dfe8e0; vertical-align: top; }
+    tr:nth-child(even) td { background: #f8fbf8; }
+    .status-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #edf6ee; color: #1b4f22; }
+    .status-open { background: #fef2f2; color: #b91c1c; }
+    .status-cancelled { background: #f1f5f9; color: #475569; }
+    @media print {
+      .no-print { display: none !important; }
+      body { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="brand">
+      <h1>IWatch Campus Safety — Incident Reports</h1>
+      <p>Surigao del Norte State University (SNSU) • Official Administrative Report</p>
+    </div>
+    <button class="print-btn no-print" onclick="window.print()">Print / Save PDF</button>
+  </div>
+  <div class="meta">
+    <span><strong>Prepared by:</strong> ${escapeHtml(adminUser.name)} (Administrator)</span>
+    <span><strong>Filter:</strong> ${escapeHtml(statusFilter.toUpperCase())} • <strong>Total:</strong> ${filtered.length} incident(s)</span>
+    <span><strong>Generated:</strong> ${escapeHtml(generatedAt)}</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Type of Emergency</th>
+        <th>Location</th>
+        <th>Status</th>
+        <th>Date</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+</body>
+</html>`;
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+}));
+
 // ---------- realtime ----------
 io.use(async (socket, next) => {
   try {

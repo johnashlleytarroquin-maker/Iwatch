@@ -13,6 +13,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -513,11 +514,27 @@ export default function StudentHome() {
                         ]}
                       >
                         {transcribingSos ? (
-                          <>
-                            <ActivityIndicator size="large" color="#fff" />
-                            <Text style={[s.sosRecTimerText, isCompactHeight && { fontSize: 16 }]}>PROCESSING</Text>
-                            <Text style={s.sosSubText}>TRANSLATING...</Text>
-                          </>
+                          <View style={s.sosProcessingWrap}>
+                            <View style={s.sosSpinnerBox}>
+                              <ActivityIndicator size="large" color="#FFFFFF" />
+                            </View>
+                            <Text
+                              style={[s.sosProcessingText, isCompactHeight && { fontSize: 12.5 }]}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.75}
+                            >
+                              PROCESSING
+                            </Text>
+                            <Text
+                              style={s.sosSubText}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.8}
+                            >
+                              TRANSLATING...
+                            </Text>
+                          </View>
                         ) : isRecordingSos ? (
                           <>
                             <Ionicons name="mic" size={isCompactHeight ? 30 : 38} color="#FFF1F2" />
@@ -1756,12 +1773,17 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
             </View>
           ) : null}
 
-          {/* Voice Location Transcription Card (Voice-Only, No Manual Typing Required) */}
+          {/* Location Input (Voice Message or Manual Typing) */}
           <VoiceLocationRecorder
             locationText={emergencyLocation}
             originalText={locationOriginalText}
             detectedLanguage={locationLanguage}
             onBusyChange={setLocBusy}
+            onChangeLocationText={(val) => {
+              setEmergencyLocation(val);
+              setLocationOriginalText('');
+              setLocationLanguage(null);
+            }}
             onTranscribed={({ locationText: locTxt, originalText: origTxt, detectedLanguage: lang }) => {
               smoothLayout();
               setEmergencyLocation(locTxt || '');
@@ -1794,7 +1816,7 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
           />
           {!emergencyLocation.trim() && !locVoiceError ? (
             <Text style={s.voiceLocRequiredHint}>
-              Send a voice message describing your location above to transmit SOS.
+              Speak or type your location above to transmit SOS.
             </Text>
           ) : null}
         </ScrollView>
@@ -1811,11 +1833,12 @@ function ComposeModal({ visible, draft, initialCoords, onReRecord, onClose, onSe
   );
 }
 
-// Reusable Voice-Only Location Transcription Component (no manual typing required)
+// Reusable Location Recorder & Typed Input Component (voice or manual typing)
 function VoiceLocationRecorder({
   locationText,
   originalText,
   detectedLanguage,
+  onChangeLocationText,
   onTranscribed,
   onBusyChange,
   onFallbackAllowed,
@@ -1935,8 +1958,8 @@ function VoiceLocationRecorder({
     <View style={s.emergencySiteCard}>
       <View style={s.voiceLocHeaderRow}>
         <View style={s.voiceLocBadge}>
-          <Ionicons name="mic" size={12} color={C.forest} style={{ marginRight: 4 }} />
-          <Text style={s.voiceLocBadgeText}>VOICE LOCATION</Text>
+          <Ionicons name="location" size={12} color={C.forest} style={{ marginRight: 4 }} />
+          <Text style={s.voiceLocBadgeText}>EMERGENCY LOCATION</Text>
         </View>
         {locationText ? (
           <TouchableOpacity
@@ -1950,10 +1973,7 @@ function VoiceLocationRecorder({
         ) : null}
       </View>
 
-      <Text style={s.emergencySiteQuestion}>Send a voice message describing your location.</Text>
-      <Text style={s.emergencySiteHint}>
-        Tap below and say where you are right now (building, floor, room, or nearby landmark). It will transcribe automatically — no typing needed.
-      </Text>
+      <Text style={s.emergencySiteQuestion}>Send a voice message or type your location.</Text>
 
       {notice ? (
         <View style={s.voiceNoticeBanner}>
@@ -1986,12 +2006,12 @@ function VoiceLocationRecorder({
             <Text style={s.voiceLocCancelText}>Cancel</Text>
           </TouchableOpacity>
         </Animated.View>
-      ) : locationText ? (
+      ) : locationText && detectedLanguage ? (
         <View style={s.voiceLocResultCard}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
             <Ionicons name="checkmark-circle" size={16} color={C.green} style={{ marginRight: 6 }} />
             <Text style={s.voiceLocResultLabel}>
-              TRANSCRIBED LOCATION{detectedLanguage ? ` (${detectedLanguage.toUpperCase()})` : ''}
+              TRANSCRIBED LOCATION ({detectedLanguage.toUpperCase()})
             </Text>
           </View>
           <Text style={s.voiceLocResultText}>{locationText}</Text>
@@ -2017,6 +2037,33 @@ function VoiceLocationRecorder({
           <Ionicons name="chevron-forward" size={18} color={C.forest} />
         </TouchableOpacity>
       )}
+
+      {/* Manual Typed Location Input (for users who cannot speak or want to edit) */}
+      <View style={s.typeLocWrap}>
+        <Text style={s.typeLocLabel}>OR TYPE YOUR LOCATION</Text>
+        <View style={s.typeLocInputBox}>
+          <Ionicons name="create-outline" size={17} color={C.sub} style={{ marginRight: 8 }} />
+          <TextInput
+            value={locationText}
+            onChangeText={(val) => {
+              if (onChangeLocationText) onChangeLocationText(val);
+            }}
+            placeholder="Building, floor, room, or nearby landmark..."
+            placeholderTextColor={C.muted}
+            style={s.typeLocInput}
+            maxLength={160}
+          />
+          {locationText ? (
+            <TouchableOpacity
+              onPress={() => onChangeLocationText && onChangeLocationText('')}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={{ marginLeft: 6 }}
+            >
+              <Ionicons name="close-circle" size={18} color={C.muted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
     </View>
   );
 }
@@ -2082,6 +2129,11 @@ function LocationConfirmModal({ report, onConfirmed, onClose }) {
               originalText={locOrig}
               detectedLanguage={locLang}
               onBusyChange={setLocBusy}
+              onChangeLocationText={(val) => {
+                setLocText(val);
+                setLocOrig('');
+                setLocLang(null);
+              }}
               onTranscribed={({ locationText: t, originalText: o, detectedLanguage: l }) => {
                 smoothLayout();
                 setLocText(t || '');
@@ -2341,9 +2393,28 @@ const s = StyleSheet.create({
     backgroundColor: C.red,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 10,
     borderWidth: 5,
     borderColor: '#FECDD3',
     ...SHADOWS.glow(C.red),
+  },
+  sosProcessingWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+  },
+  sosSpinnerBox: {
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  sosProcessingText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+    textAlign: 'center',
   },
   sosMainText: {
     color: '#fff',
@@ -3645,6 +3716,34 @@ const s = StyleSheet.create({
     fontWeight: '900',
     color: C.text,
     marginTop: 6,
+    marginBottom: 10,
+  },
+  typeLocWrap: {
+    marginTop: 12,
+  },
+  typeLocLabel: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: C.sub,
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
+  typeLocInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.bg,
+    borderWidth: 1.5,
+    borderColor: C.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    minHeight: 44,
+  },
+  typeLocInput: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: C.text,
+    paddingVertical: 8,
   },
   emergencySiteHint: {
     fontSize: 12,

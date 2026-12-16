@@ -390,8 +390,8 @@ export default function ResponderHome() {
 
 // Responder Profile Dashboard Modal Component
 function ResponderProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
+  const { topInset, padH, modalBottomInset } = useResponsive();
   const [name, setName] = useState(user?.name || '');
-  const [idNumber, setIdNumber] = useState(user?.idNumber || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [avatar, setAvatar] = useState(user?.avatar || null);
   const [saving, setSaving] = useState(false);
@@ -399,7 +399,6 @@ function ResponderProfileModal({ visible, user, onClose, onUpdated, onLogout }) 
   useEffect(() => {
     if (visible && user) {
       setName(user.name || '');
-      setIdNumber(user.idNumber || '');
       setPhone(user.phone || '');
       setAvatar(user.avatar || null);
     }
@@ -476,7 +475,6 @@ function ResponderProfileModal({ visible, user, onClose, onUpdated, onLogout }) 
     try {
       const { user: updated } = await api.patch('/api/me', {
         name: name.trim(),
-        idNumber: idNumber.trim(),
         phone: phone.trim(),
         avatar,
       });
@@ -497,13 +495,13 @@ function ResponderProfileModal({ visible, user, onClose, onUpdated, onLogout }) 
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         {/* Profile Header */}
-        <View style={s.modalHeader}>
+        <View style={[s.modalHeader, { paddingTop: topInset, paddingHorizontal: padH }]}>
           <TouchableOpacity onPress={onClose} style={s.closeModalBtn}>
             <Ionicons name="close" size={22} color={C.text} />
           </TouchableOpacity>
           <View style={{ flex: 1, alignItems: 'center' }}>
             <Text style={s.modalTitle}>OFFICER PROFILE</Text>
-            <Text style={s.modalSub}>Emergency Dispatch & Responder ID</Text>
+            <Text style={s.modalSub}>Emergency Dispatch &amp; Contact Details</Text>
           </View>
           <TouchableOpacity onPress={saveProfile} disabled={saving} style={s.saveHeaderBtn}>
             {saving ? (
@@ -515,7 +513,7 @@ function ResponderProfileModal({ visible, user, onClose, onUpdated, onLogout }) 
         </View>
 
         <ScrollView
-          contentContainerStyle={{ padding: 20, paddingBottom: 50 }}
+          contentContainerStyle={{ padding: padH, paddingBottom: Math.max(56, modalBottomInset + 28) }}
           keyboardShouldPersistTaps="handled"
         >
           {/* Avatar Hero Banner */}
@@ -559,21 +557,12 @@ function ResponderProfileModal({ visible, user, onClose, onUpdated, onLogout }) 
           />
 
           <Field
-            label="Badge / Responder ID Number"
-            value={idNumber}
-            onChangeText={setIdNumber}
-            placeholder="e.g. SEC-2024-001"
-            autoCapitalize="characters"
-            helper="Displayed to students when you acknowledge or accept their emergency SOS."
-          />
-
-          <Field
-            label="Dispatch Mobile / Radio Phone"
+            label="Contact Number"
             value={phone}
             onChangeText={setPhone}
             placeholder="e.g. 0917-123-4567"
             keyboardType="phone-pad"
-            helper="Coordination line used by administrators and dispatchers during active operations."
+            helper="Contact line used by administrators and responders during active operations."
           />
 
           {/* Account Details Card */}

@@ -4,10 +4,12 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -15,12 +17,23 @@ import {
   View,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { api } from '../api';
+import { api, getToken } from '../api';
+import { API_URL } from '../config';
 import { useAuth } from '../auth';
 import { useReports } from '../useReports';
 import { useResponsive, useKeyboard } from '../responsive';
 import { Avatar, Badge, Btn, Card, Chip, Empty, FadeSlideView, Field, Header, TabBar } from '../ui';
-import { ACTIVE, C, SHADOWS, fmtTime, roleDisplay, timeAgo } from '../theme';
+import {
+  ACTIVE,
+  C,
+  SHADOWS,
+  STATUS,
+  cleanLocationLabel,
+  fmtTime,
+  reportClassificationInfo,
+  roleDisplay,
+  timeAgo,
+} from '../theme';
 import AlertModal from '../components/AlertModal';
 import EmergencyContactsSection from '../components/EmergencyContactsSection';
 import ResponderGroupChat from '../components/ResponderGroupChat';
@@ -130,7 +143,7 @@ export default function AdminHome() {
               onOpenReport={(rid) => setSelectedId(rid)}
             />
           )}
-          {tab === 'history' && <History />}
+          {tab === 'history' && <History reports={reports} onRefreshReports={reload} />}
         </FadeSlideView>
       </View>
 
@@ -708,10 +721,11 @@ function formatAuditEvent(h) {
   };
 }
 
-function History() {
+function History({ reports = [], onRefreshReports }) {
   const [type, setType] = useState('');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [printOpen, setPrintOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -720,6 +734,8 @@ function History() {
       const cleaned = (history || []).filter((h) => {
         if (h.targetType === 'username' || h.targetType === 'report_meta') return false;
         if (h.action === 'user_profile_meta' || h.action === 'report_meta_update') return false;
+        if (type === 'user') return h.targetType === 'user';
+        if (type === 'report') return h.targetType === 'report';
         if (type === 'responder_gc') return h.targetType === 'responder_gc';
         return true;
       });
@@ -732,12 +748,39 @@ function History() {
   }, [type]);
 
   useEffect(() => {
+    setRows([]);
     setLoading(true);
     load();
   }, [load]);
 
   return (
     <View style={{ flex: 1 }}>
+      {/* Printable Incident Reports Banner */}
+      <View style={s.printBannerWrap}>
+        <View style={s.printBannerCard}>
+          <View style={s.printBannerIcon}>
+            <Ionicons name="print" size={18} color="#fff" />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
+            <Text style={s.printBannerTitle}>Printable Incident Reports</Text>
+            <Text style={s.printBannerSub} numberOfLines={2}>
+              Generate &amp; print formatted incident report table
+            </Text>
+          </View>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => {
+              if (onRefreshReports) onRefreshReports();
+              setPrintOpen(true);
+            }}
+            style={s.printBannerBtn}
+          >
+            <Ionicons name="document-text-outline" size={14} color="#fff" style={{ marginRight: 5 }} />
+            <Text style={s.printBannerBtnText}>Generate</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
       <View style={s.auditFilterBar}>
         <Chip label="All Logs" selected={type === ''} onPress={() => setType('')} color={C.forest} />
         <Chip label="Users" selected={type === 'user'} onPress={() => setType('user')} color={C.forest} />
@@ -782,7 +825,164 @@ function History() {
           );
         }}
       />
+
+      <PrintableIncidentReportModal
+        visible={printOpen}
+        reports={reports}
+        onClose={() => setPrintOpen(false)}
+      />
     </View>
+  );
+}
+
+// ----------------------------------------- Printable Incident Report Modal
+function PrintableIncidentReportModal({ visible, reports = [], onClose }) {
+  const { padH, topInset, modalBottomInset } = useResponsive();
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const filtered = reports.filter((r) => {
+    if (statusFilter === 'active') return ACTIVE.includes(r.status);
+    if (statusFilter === 'resolved') return r.status === 'resolved';
+    if (statusFilter === 'cancelled') return r.status === 'cancelled';
+    return true;
+  });
+
+  const formatEmergencyType = (r) => {
+    const info = reportClassificationInfo(r);
+    return info.isPending ? 'Pending Classification' : info.label;
+  };
+
+  const formatStatus = (r) => STATUS[r.status]?.label || r.status;
+
+  const openPrintView = async () => {
+    const token = getToken();
+    if (!token) {
+      Alert.alert('Session Required', 'Please sign in again to generate a printable report.');
+      return;
+    }
+    const url = `${API_URL}/api/admin/reports/print-view?token=${encodeURIComponent(token)}&status=${statusFilter}`;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Unable to Open Print View', 'Please check your browser or network connection.');
+    }
+  };
+
+  const shareTextReport = async () => {
+    const lines = [
+      'IWATCH INCIDENT REPORT SUMMARY',
+      `Filter: ${statusFilter.toUpperCase()} | Total: ${filtered.length}`,
+      `Generated: ${fmtTime(new Date())}`,
+      '----------------------------------------',
+      ...filtered.map((r, idx) => {
+        const name = r.studentName || 'Unknown User';
+        const type = formatEmergencyType(r);
+        const loc = cleanLocationLabel(r, 'Campus Location');
+        const st = formatStatus(r);
+        const dt = fmtTime(r.createdAt) || '—';
+        return `${idx + 1}. Name: ${name} | Type of Emergency: ${type} | Location: ${loc} | Status: ${st} | Date: ${dt}`;
+      }),
+    ];
+    try {
+      await Share.share({
+        title: 'IWatch Incident Report',
+        message: lines.join('\n'),
+      });
+    } catch {}
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: C.bg }}>
+        <View style={[s.regHeader, { paddingTop: topInset, paddingHorizontal: padH }]}>
+          <TouchableOpacity onPress={onClose} style={s.regCloseBtn}>
+            <Ionicons name="close" size={22} color={C.text} />
+          </TouchableOpacity>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={s.regHeaderTitle}>PRINTABLE INCIDENT REPORT</Text>
+            <Text style={s.regHeaderSub}>
+              Official report table ({filtered.length} incident{filtered.length === 1 ? '' : 's'})
+            </Text>
+          </View>
+        </View>
+
+        <View style={[s.auditFilterBar, { paddingTop: 10 }]}>
+          <Chip label="All" selected={statusFilter === 'all'} onPress={() => setStatusFilter('all')} color={C.forest} />
+          <Chip label="Active" selected={statusFilter === 'active'} onPress={() => setStatusFilter('active')} color={C.forest} />
+          <Chip label="Resolved" selected={statusFilter === 'resolved'} onPress={() => setStatusFilter('resolved')} color={C.forest} />
+          <Chip label="Cancelled" selected={statusFilter === 'cancelled'} onPress={() => setStatusFilter('cancelled')} color={C.forest} />
+        </View>
+
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ padding: padH, paddingBottom: 20 }}
+        >
+          <View style={s.tableSheet}>
+            <ScrollView horizontal showsHorizontalScrollIndicator>
+              <View style={{ minWidth: 680 }}>
+                <View style={s.tableHeaderRow}>
+                  <Text style={[s.tableTh, { width: 130 }]}>Name</Text>
+                  <Text style={[s.tableTh, { width: 145 }]}>Type of Emergency</Text>
+                  <Text style={[s.tableTh, { width: 140 }]}>Location</Text>
+                  <Text style={[s.tableTh, { width: 125 }]}>Status</Text>
+                  <Text style={[s.tableTh, { width: 150 }]}>Date</Text>
+                </View>
+
+                {filtered.length === 0 ? (
+                  <View style={s.tableEmptyRow}>
+                    <Text style={s.tableEmptyText}>No incident reports match this filter.</Text>
+                  </View>
+                ) : (
+                  filtered.map((r, idx) => {
+                    const st = STATUS[r.status] || { label: r.status, color: C.sub };
+                    return (
+                      <View
+                        key={r.id}
+                        style={[s.tableDataRow, idx % 2 === 1 && s.tableDataRowAlt]}
+                      >
+                        <Text style={[s.tableTd, s.tableTdBold, { width: 130 }]}>
+                          {r.studentName || 'Unknown User'}
+                        </Text>
+                        <Text style={[s.tableTd, { width: 145 }]}>
+                          {formatEmergencyType(r)}
+                        </Text>
+                        <Text style={[s.tableTd, { width: 140 }]}>
+                          {cleanLocationLabel(r, 'Campus Location')}
+                        </Text>
+                        <Text style={[s.tableTd, { width: 125, color: st.color, fontWeight: '800' }]}>
+                          {st.label}
+                        </Text>
+                        <Text style={[s.tableTd, { width: 150 }]}>
+                          {fmtTime(r.createdAt) || '—'}
+                        </Text>
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </ScrollView>
+
+        <View style={[s.printFooterBar, { paddingHorizontal: padH, paddingBottom: Math.max(18, modalBottomInset + 10) }]}>
+          <Btn
+            title="Print / Save PDF"
+            onPress={openPrintView}
+            color={C.forest}
+            icon={<Ionicons name="print" size={18} color="#fff" />}
+            style={{ flex: 1 }}
+          />
+          <Btn
+            title="Share"
+            onPress={shareTextReport}
+            outline
+            color={C.forest}
+            icon={<Ionicons name="share-outline" size={17} color={C.forest} />}
+            style={{ paddingHorizontal: 16 }}
+          />
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -1377,5 +1577,113 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.borderLight,
     ...SHADOWS.md,
+  },
+  printBannerWrap: {
+    backgroundColor: '#fff',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  printBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.forestBg,
+    borderWidth: 1.2,
+    borderColor: C.forestBorder,
+    borderRadius: 14,
+    padding: 11,
+  },
+  printBannerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: C.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    flexShrink: 0,
+  },
+  printBannerTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: C.text,
+  },
+  printBannerSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: C.sub,
+    marginTop: 1,
+  },
+  printBannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.forest,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    flexShrink: 0,
+  },
+  printBannerBtnText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  tableSheet: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.border,
+    overflow: 'hidden',
+    ...SHADOWS.sm,
+  },
+  tableHeaderRow: {
+    flexDirection: 'row',
+    backgroundColor: C.forest,
+    borderBottomWidth: 1,
+    borderBottomColor: C.forestDark,
+  },
+  tableTh: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '900',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+  },
+  tableDataRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: C.borderLight,
+    backgroundColor: '#fff',
+  },
+  tableDataRowAlt: {
+    backgroundColor: '#F8FBF8',
+  },
+  tableTd: {
+    fontSize: 12,
+    color: C.textSecondary,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+  },
+  tableTdBold: {
+    fontWeight: '800',
+    color: C.text,
+  },
+  tableEmptyRow: {
+    padding: 24,
+    alignItems: 'center',
+  },
+  tableEmptyText: {
+    fontSize: 13,
+    color: C.muted,
+    fontWeight: '600',
+  },
+  printFooterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 12,
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: C.border,
   },
 });
