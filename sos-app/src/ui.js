@@ -284,6 +284,14 @@ export function Header({ title, subtitle, right, backAction }) {
 export function TabBar({ tabs, active, onChange }) {
   const getTabIcon = (key, on) => {
     switch (key) {
+      case 'sos':
+        return <Ionicons name={on ? 'alert-circle' : 'alert-circle-outline'} size={22} color={on ? C.red : C.muted} />;
+      case 'weather':
+        return <Ionicons name={on ? 'partly-sunny' : 'partly-sunny-outline'} size={22} color={on ? C.forest : C.muted} />;
+      case 'campus':
+        return <Ionicons name={on ? 'call' : 'call-outline'} size={22} color={on ? C.forest : C.muted} />;
+      case 'summary':
+        return <Ionicons name={on ? 'document-text' : 'document-text-outline'} size={22} color={on ? C.forest : C.muted} />;
       case 'live':
         return <Ionicons name={on ? 'warning' : 'warning-outline'} size={22} color={on ? C.red : C.muted} />;
       case 'history':
@@ -304,7 +312,7 @@ export function TabBar({ tabs, active, onChange }) {
       <View style={s.tabBar}>
         {tabs.map((t) => {
           const on = t.key === active;
-          const activeColor = t.key === 'live' ? C.red : C.blue;
+          const activeColor = t.key === 'live' || t.key === 'sos' ? C.red : C.blue;
           return (
             <TouchableOpacity
               key={t.key}
@@ -315,11 +323,11 @@ export function TabBar({ tabs, active, onChange }) {
               <View style={[s.tabIconWrapper, on && { backgroundColor: activeColor + '12' }]}>
                 {getTabIcon(t.key, on)}
                 {t.badge ? (
-                  <View style={[s.tabBadge, { backgroundColor: t.key === 'live' ? C.red : C.gold }]}>
+                  <View style={[s.tabBadge, { backgroundColor: t.key === 'live' || t.key === 'sos' ? C.red : C.gold }]}>
                     <Text
                       style={[
                         s.tabBadgeText,
-                        t.key !== 'live' && { color: '#0E2012', fontWeight: '900' },
+                        t.key !== 'live' && t.key !== 'sos' && { color: '#0E2012', fontWeight: '900' },
                       ]}
                     >
                       {t.badge > 99 ? '99+' : t.badge}
@@ -328,6 +336,7 @@ export function TabBar({ tabs, active, onChange }) {
                 ) : null}
               </View>
               <Text
+                numberOfLines={1}
                 style={[
                   s.tabLabel,
                   on ? { color: activeColor, fontWeight: '700' } : { color: C.muted },

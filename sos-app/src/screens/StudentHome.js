@@ -20,19 +20,22 @@ import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { CAMPUS_CONFIG, EMERGENCY_NUMBER } from '../config';
-import { Avatar, Badge, Btn, Card, Field, Header, TOP, TypeIcon } from '../ui';
+import { Avatar, Badge, Btn, Card, Field, Header, TabBar, TOP, TypeIcon } from '../ui';
 import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, timeAgo, typeInfo } from '../theme';
 import { fetchLiveWeather, generateHazardAnalysis, getAiSafetyAdvice } from '../services/weatherAi';
 import { checkCampusGeofence } from '../services/geofence';
 import OffCampusModal from '../components/OffCampusModal';
+import TransactionSummary from '../components/TransactionSummary';
+import ReportDetail from '../components/ReportDetail';
 
 export default function StudentHome() {
   const { user, logout, socket, updateUser } = useAuth();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState('sos'); // 'sos' | 'weather' | 'campus' | 'summary'
   const [composing, setComposing] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [weatherModalOpen, setWeatherModalOpen] = useState(false);
+  const [selectedReportId, setSelectedReportId] = useState(null);
   const [selectedType, setSelectedType] = useState(null);
   const [prefilledNote, setPrefilledNote] = useState('');
 
@@ -117,7 +120,9 @@ export default function StudentHome() {
   }, [socket, load]);
 
   const active = reports.find((r) => ACTIVE.includes(r.status));
-  const past = reports.filter((r) => !ACTIVE.includes(r.status));
+  const selectedReport = reports.find((r) => r.id === selectedReportId) || null;
+  const firstName = user?.firstName || user?.name?.trim()?.split(/\s+/)[0] || 'User';
+  const geofence = checkCampusGeofence(userCoords);
 
   const onSent = (report) => {
     setReports((prev) => [report, ...prev.filter((x) => x.id !== report.id)]);
@@ -155,7 +160,7 @@ export default function StudentHome() {
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      {/* Top Header with Student Profile and Weather Shortcut */}
+      {/* Top Header with Student Greeting and Profile Shortcut */}
       <View style={s.topHeader}>
         <TouchableOpacity
           activeOpacity={0.8}
@@ -169,30 +174,19 @@ export default function StudentHome() {
           <View style={{ marginLeft: 10, flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Text style={s.greetingName} numberOfLines={1}>
-                {user?.name?.split(' ')[0]}
+                Hello, {firstName}
               </Text>
               <View style={s.studentBadge}>
-                <Text style={s.studentBadgeText}>STUDENT</Text>
+                <Text style={s.studentBadgeText}>USER</Text>
               </View>
             </View>
             <Text style={s.greetingSub} numberOfLines={1}>
-              {user?.idNumber ? `ID: ${user.idNumber}` : 'Tap to edit profile'}
+              {user?.username ? `@${user.username}` : 'Tap to edit profile'}
             </Text>
           </View>
         </TouchableOpacity>
 
         <View style={s.headerActions}>
-          {weather ? (
-            <TouchableOpacity
-              onPress={() => setWeatherModalOpen(true)}
-              style={s.weatherHeaderPill}
-              activeOpacity={0.75}
-            >
-              <Ionicons name={weather.icon} size={15} color={weather.color} style={{ marginRight: 4 }} />
-              <Text style={s.weatherHeaderTemp}>{weather.temp}°C</Text>
-            </TouchableOpacity>
-          ) : null}
-
           <TouchableOpacity
             onPress={() => setProfileOpen(true)}
             style={s.profileCircleBtn}
@@ -203,230 +197,84 @@ export default function StudentHome() {
         </View>
       </View>
 
-      <ScrollView
-        contentContainerStyle={{ padding: 18, paddingBottom: 48 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={false}
-            onRefresh={() => {
-              load();
-              loadWeather();
-            }}
-            tintColor={C.blue}
-          />
-        }
-      >
-        {loading ? (
-          <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <ActivityIndicator size="large" color={C.blue} />
-            <Text style={{ color: C.sub, marginTop: 12, fontSize: 13 }}>Connecting to Dispatch...</Text>
-          </View>
-        ) : active ? (
-          <ActiveIncidentCard report={active} onCancel={cancelAlert} />
-        ) : (
-          <View>
-            {/* Campus Security Network Status Bar */}
-            <View style={s.statusBar}>
-              <View
-                style={[
-                  s.statusPulse,
-                  { backgroundColor: presence.activeResponders > 0 ? C.green : C.amber },
-                ]}
-              />
-              <Text style={s.statusText}>
-                {presence.activeResponders > 0
-                  ? `${presence.activeResponders} RESPONDER${presence.activeResponders > 1 ? 'S' : ''} ON DUTY • REAL-TIME DISPATCH ACTIVE`
-                  : 'CAMPUS DISPATCH STANDBY'}
-              </Text>
-            </View>
-
-            {/* AI Weather Hazard Advisory Widget */}
-            {weather && hazardAnalysis ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => setWeatherModalOpen(true)}
-                style={[s.weatherCard, { borderColor: hazardAnalysis.riskColor }]}
-              >
-                <View style={s.weatherCardHeader}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                    <View style={[s.weatherIconCircle, { backgroundColor: weather.bg }]}>
-                      <Ionicons name={weather.icon} size={24} color={weather.color} />
-                    </View>
-                    <View style={{ marginLeft: 10, flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Text style={s.weatherTempText}>{weather.temp}°C</Text>
-                        <Text style={s.weatherFeelsText}> (Feels {weather.feelsLike}°C)</Text>
-                      </View>
-                      <Text style={s.weatherLabelText} numberOfLines={1}>{weather.label}</Text>
-                    </View>
-                  </View>
-
-                  <View style={[s.riskBadge, { backgroundColor: hazardAnalysis.riskBg, borderColor: hazardAnalysis.riskColor }]}>
-                    <Ionicons name="sparkles" size={12} color={hazardAnalysis.riskColor} style={{ marginRight: 4 }} />
-                    <Text style={[s.riskBadgeText, { color: hazardAnalysis.riskColor }]}>
-                      {hazardAnalysis.riskLevel} RISK
-                    </Text>
-                  </View>
-                </View>
-
-                {/* AI Warning Summary */}
-                <View style={[s.hazardSummaryRow, { backgroundColor: hazardAnalysis.riskBg }]}>
-                  <Ionicons name="warning" size={16} color={hazardAnalysis.riskColor} style={{ marginRight: 6, marginTop: 1 }} />
-                  <Text style={[s.hazardSummaryText, { color: hazardAnalysis.riskColor }]}>
-                    {hazardAnalysis.bannerSummary}
-                  </Text>
-                </View>
-
-                <View style={s.weatherCardFooter}>
-                  <Text style={s.weatherCardActionText}>
-                    View {hazardAnalysis.predictedEmergencies.length} predicted hazards & preparation checklist
-                  </Text>
-                  <Ionicons name="chevron-forward" size={14} color={C.blue} />
-                </View>
-              </TouchableOpacity>
-            ) : null}
-
-            {/* Campus Geofence Boundary Status Banner */}
-            {(() => {
-              const geofence = checkCampusGeofence(userCoords);
-              return (
-                <View style={s.campusBoundaryCard}>
-                  <View
-                    style={[
-                      s.boundaryIconCircle,
-                      { backgroundColor: geofence.isInsideCampus ? '#DCFCE7' : '#FEF3C7' },
-                    ]}
-                  >
-                    <Ionicons
-                      name={geofence.isInsideCampus ? 'shield-checkmark' : 'warning'}
-                      size={18}
-                      color={geofence.isInsideCampus ? C.green : '#B45309'}
-                    />
-                  </View>
-                  <View style={{ marginLeft: 10, flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={s.boundaryTitleText}>
-                        {geofence.isInsideCampus
-                          ? 'SNSU MAIN CAMPUS ACTIVE'
-                          : 'OUTSIDE CAMPUS BOUNDARY'}
-                      </Text>
-                      <View
-                        style={[
-                          s.liveDot,
-                          { backgroundColor: geofence.isInsideCampus ? C.green : C.amber },
-                        ]}
-                      />
-                    </View>
-                    <Text style={s.boundarySubText} numberOfLines={1}>
-                      {geofence.isInsideCampus
-                        ? `Inside ${CAMPUS_CONFIG.radiusMeters}m Safe Zone • Campus Responders Ready`
-                        : `~${geofence.distanceFormatted} from SNSU • 911 Hotline Fallback Ready`}
-                    </Text>
-                  </View>
-                </View>
-              );
-            })()}
-
-            {/* Central SOS Button Hero with Concentric Radar Waves */}
-            <View style={s.sosHeroContainer}>
-              <View style={s.sosOuterRing3}>
-                <View style={s.sosOuterRing2}>
-                  <View style={s.sosOuterRing1}>
-                    <TouchableOpacity
-                      activeOpacity={0.82}
-                      onPress={() => handleQuickTrigger(null)}
-                      style={s.sosMainBtn}
-                    >
-                      <MaterialCommunityIcons name="broadcast" size={36} color="#FFF1F2" />
-                      <Text style={s.sosMainText}>SOS</Text>
-                      <Text style={s.sosSubText}>TAP FOR HELP</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </View>
-              <Text style={s.sosNotice}>
-                Pressing SOS instantly transmits your GPS location and alerts all on-duty campus safety officers.
-              </Text>
-            </View>
-
-            {/* Quick Emergency Category Selector */}
-            <View style={s.sectionHeaderRow}>
-              <Text style={s.sectionHeader}>OR CHOOSE AN EMERGENCY TYPE</Text>
-              <View style={s.badgePill}>
-                <Text style={s.badgePillText}>{TYPES.length} Categories</Text>
-              </View>
-            </View>
-
-            <View style={s.typeGrid}>
-              {TYPES.map((t) => (
-                <TouchableOpacity
-                  key={t.key}
-                  activeOpacity={0.78}
-                  onPress={() => handleQuickTrigger(t.key)}
-                  style={[s.typeTile, { borderLeftColor: t.color }]}
-                >
-                  <View style={[s.typeIconBox, { backgroundColor: t.bg }]}>
-                    <TypeIcon typeKey={t.key} size={22} color={t.color} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[s.typeTitle, { color: C.text }]}>{t.label}</Text>
-                    <Text style={s.typeDesc} numberOfLines={1}>{t.desc}</Text>
-                  </View>
-                  <View style={[s.arrowCircle, { backgroundColor: t.bg }]}>
-                    <Ionicons name="chevron-forward" size={14} color={t.color} />
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        )}
-
-        {/* Emergency Call Hotline Banner */}
-        <View style={s.hotlineCard}>
-          <View style={s.hotlineIcon}>
-            <Ionicons name="call" size={20} color={C.forest} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={s.hotlineTitle}>Direct Campus Security Hotline</Text>
-            <Text style={s.hotlineDesc}>Immediate line to campus security: {EMERGENCY_NUMBER}</Text>
-          </View>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => Linking.openURL(`tel:${EMERGENCY_NUMBER}`)}
-            style={s.hotlineBtn}
+      {/* Main Content Area Switched by Bottom Tabs */}
+      <View style={{ flex: 1 }}>
+        {tab === 'sos' ? (
+          <ScrollView
+            contentContainerStyle={s.sosDashboardScroll}
+            refreshControl={
+              <RefreshControl refreshing={false} onRefresh={load} tintColor={C.forest} />
+            }
           >
-            <Ionicons name="call" size={14} color="#0E2012" style={{ marginRight: 4 }} />
-            <Text style={s.hotlineBtnText}>CALL</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Past Reports History */}
-        {past.length > 0 && (
-          <View style={{ marginTop: 26 }}>
-            <Text style={s.sectionHeader}>YOUR INCIDENT HISTORY</Text>
-            {past.map((r) => {
-              const st = STATUS[r.status] || STATUS.open;
-              const t = typeInfo(r.type);
-              return (
-                <Card key={r.id} style={s.historyCard}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <View style={[s.historyIcon, { backgroundColor: t.bg }]}>
-                      <TypeIcon typeKey={r.type} size={20} color={t.color} />
+            {loading ? (
+              <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                <ActivityIndicator size="large" color={C.blue} />
+                <Text style={{ color: C.sub, marginTop: 12, fontSize: 13 }}>Connecting to Dispatch...</Text>
+              </View>
+            ) : active ? (
+              <ActiveIncidentCard report={active} onCancel={cancelAlert} />
+            ) : (
+              <View style={s.sosHeroContainer}>
+                <View style={s.sosOuterRing3}>
+                  <View style={s.sosOuterRing2}>
+                    <View style={s.sosOuterRing1}>
+                      <TouchableOpacity
+                        activeOpacity={0.82}
+                        onPress={() => handleQuickTrigger(null)}
+                        style={s.sosMainBtn}
+                      >
+                        <MaterialCommunityIcons name="broadcast" size={36} color="#FFF1F2" />
+                        <Text style={s.sosMainText}>SOS</Text>
+                        <Text style={s.sosSubText}>TAP FOR HELP</Text>
+                      </TouchableOpacity>
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.historyTitle}>{t.label}</Text>
-                      <Text style={s.historyTime}>
-                        {fmtTime(r.createdAt)} • {r.locationText || 'GPS Coords'}
-                      </Text>
-                    </View>
-                    <Badge text={st.short} color={st.color} bg={st.bg} size="sm" />
                   </View>
-                </Card>
-              );
-            })}
-          </View>
+                </View>
+                <Text style={s.sosNotice}>
+                  Pressing SOS instantly transmits your GPS location and alerts all on-duty campus safety officers.
+                </Text>
+              </View>
+            )}
+          </ScrollView>
+        ) : tab === 'weather' ? (
+          <WeatherAdvisorView
+            weather={weather}
+            analysis={hazardAnalysis}
+            loading={weatherLoading}
+            onRefresh={loadWeather}
+            onTriggerSos={(typeKey, note) => handleQuickTrigger(typeKey, note)}
+          />
+        ) : tab === 'campus' ? (
+          <DirectCampusView
+            presence={presence}
+            geofence={geofence}
+            loading={weatherLoading}
+            onRefresh={loadWeather}
+          />
+        ) : (
+          <TransactionSummary
+            reports={reports}
+            loading={loading}
+            onRefresh={load}
+            onSelectReport={(r) => setSelectedReportId(r.id)}
+            isStudent={true}
+            headerTitle="Incident History & Summary"
+            headerSubtitle="One-page summary of all emergency details & status"
+          />
         )}
-      </ScrollView>
+      </View>
+
+      {/* Bottom Tab Navigation */}
+      <TabBar
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { key: 'sos', label: 'SOS', badge: active ? 1 : 0 },
+          { key: 'weather', label: 'AI Weather' },
+          { key: 'campus', label: 'Direct Campus' },
+          { key: 'summary', label: 'History' },
+        ]}
+      />
 
       {/* Compose Incident Modal */}
       <ComposeModal
@@ -450,62 +298,190 @@ export default function StudentHome() {
         onLogout={logout}
       />
 
-      {/* AI Weather Safety & Hazard Forecast Modal */}
-      <WeatherSafetyModal
-        visible={weatherModalOpen}
-        weather={weather}
-        analysis={hazardAnalysis}
-        onClose={() => setWeatherModalOpen(false)}
-        onRefresh={loadWeather}
-        onTriggerSos={(typeKey, note) => {
-          setWeatherModalOpen(false);
-          handleQuickTrigger(typeKey, note);
-        }}
+      {/* Read-Only Transaction Timeline Detail Modal */}
+      <ReportDetail
+        report={selectedReport}
+        onClose={() => setSelectedReportId(null)}
+        onChanged={(updated) =>
+          setReports((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
+        }
+        readOnly={true}
+        showStudent={false}
       />
     </View>
   );
 }
 
-// AI Weather Safety & Hazard Forecast Center Modal
-function WeatherSafetyModal({ visible, weather, analysis, onClose, onRefresh, onTriggerSos }) {
+// Separate Page: Direct Campus Hotline & Spatial Geofence Status
+function DirectCampusView({ presence, geofence, loading, onRefresh }) {
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: C.bg }}
+      contentContainerStyle={{ padding: 18, paddingBottom: 40 }}
+      refreshControl={
+        <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.forest} />
+      }
+    >
+      <View style={s.pageSubHeaderRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.pageSubHeaderTitle}>DIRECT CAMPUS &amp; HOTLINE</Text>
+          <Text style={s.pageSubHeaderDesc}>
+            SNSU Main Campus perimeter &amp; emergency contact dispatch
+          </Text>
+        </View>
+        <TouchableOpacity onPress={onRefresh} style={s.refreshHeaderBtn} activeOpacity={0.75}>
+          {loading ? (
+            <ActivityIndicator size="small" color={C.forest} />
+          ) : (
+            <Ionicons name="refresh" size={18} color={C.forest} />
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {/* Campus Security Network Status Bar */}
+      <View style={[s.statusBar, { alignSelf: 'stretch', justifyContent: 'flex-start', paddingVertical: 10 }]}>
+        <View
+          style={[
+            s.statusPulse,
+            { backgroundColor: presence.activeResponders > 0 ? C.green : C.amber },
+          ]}
+        />
+        <Text style={s.statusText}>
+          {presence.activeResponders > 0
+            ? `${presence.activeResponders} RESPONDER${presence.activeResponders > 1 ? 'S' : ''} ON DUTY • REAL-TIME DISPATCH ACTIVE`
+            : 'CAMPUS DISPATCH STANDBY'}
+        </Text>
+      </View>
+
+      {/* Campus Geofence Boundary Status Card */}
+      <View style={s.campusBoundaryCard}>
+        <View
+          style={[
+            s.boundaryIconCircle,
+            { backgroundColor: geofence.isInsideCampus ? '#DCFCE7' : '#FEF3C7' },
+          ]}
+        >
+          <Ionicons
+            name={geofence.isInsideCampus ? 'shield-checkmark' : 'warning'}
+            size={20}
+            color={geofence.isInsideCampus ? C.green : '#B45309'}
+          />
+        </View>
+        <View style={{ marginLeft: 12, flex: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text style={s.boundaryTitleText}>
+              {geofence.isInsideCampus
+                ? 'SNSU MAIN CAMPUS ACTIVE'
+                : 'OUTSIDE CAMPUS BOUNDARY'}
+            </Text>
+            <View
+              style={[
+                s.liveDot,
+                { backgroundColor: geofence.isInsideCampus ? C.green : C.amber },
+              ]}
+            />
+          </View>
+          <Text style={s.boundarySubText}>
+            {geofence.isInsideCampus
+              ? `Inside ${CAMPUS_CONFIG.radiusMeters}m Safe Zone • Campus Responders Ready`
+              : `~${geofence.distanceFormatted} from SNSU • 911 Hotline Fallback Ready`}
+          </Text>
+          <Text style={s.campusAddressText}>{CAMPUS_CONFIG.address}</Text>
+        </View>
+      </View>
+
+      {/* Direct Campus Security Hotline Card */}
+      <View style={s.hotlineCard}>
+        <View style={s.hotlineIcon}>
+          <Ionicons name="call" size={22} color={C.forest} />
+        </View>
+        <View style={{ flex: 1, marginRight: 10 }}>
+          <Text style={s.hotlineTitle}>Direct Campus Security Hotline</Text>
+          <Text style={s.hotlineDesc}>
+            Immediate emergency voice line ({EMERGENCY_NUMBER}) for urgent off-campus or direct dispatch assistance.
+          </Text>
+        </View>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => Linking.openURL(`tel:${EMERGENCY_NUMBER}`)}
+          style={s.hotlineBtn}
+        >
+          <Ionicons name="call" size={14} color="#0E2012" style={{ marginRight: 4 }} />
+          <Text style={s.hotlineBtnText}>CALL</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Campus Safety Guidelines Card */}
+      <View style={s.campusGuideCard}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+          <Ionicons name="information-circle" size={18} color={C.forest} style={{ marginRight: 6 }} />
+          <Text style={s.campusGuideTitle}>GEOFENCE &amp; HOTLINE PROTOCOL</Text>
+        </View>
+        <Text style={s.campusGuideText}>
+          • Reports triggered inside the {CAMPUS_CONFIG.radiusMeters}-meter SNSU Main Campus perimeter are routed immediately to on-duty campus safety responders.
+        </Text>
+        <Text style={s.campusGuideText}>
+          • Reports triggered outside campus grounds automatically trigger the 911 Emergency Fallback modal for rapid municipal assistance.
+        </Text>
+      </View>
+    </ScrollView>
+  );
+}
+
+// Separate Page: AI Weather Safety & Hazard Forecast Center
+function WeatherAdvisorView({ weather, analysis, loading, onRefresh, onTriggerSos }) {
   const [activeAdvice, setActiveAdvice] = useState(null);
   const [selectedTopic, setSelectedTopic] = useState('faint');
 
   useEffect(() => {
-    if (visible && weather) {
-      setActiveAdvice(getAiSafetyAdvice('faint', weather));
-      setSelectedTopic('faint');
+    if (weather) {
+      setActiveAdvice(getAiSafetyAdvice(selectedTopic, weather));
     }
-  }, [visible, weather]);
-
-  if (!weather || !analysis) return null;
+  }, [weather, selectedTopic]);
 
   const handleTopic = (topicKey, query) => {
     setSelectedTopic(topicKey);
-    setActiveAdvice(getAiSafetyAdvice(query, weather));
+    if (weather) {
+      setActiveAdvice(getAiSafetyAdvice(query, weather));
+    }
   };
 
+  if (!weather || !analysis) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <ActivityIndicator size="large" color={C.forest} />
+        <Text style={{ color: C.sub, marginTop: 12, fontSize: 13, fontWeight: '600' }}>
+          {loading ? 'Analyzing campus weather & hazards...' : 'Tap refresh to load AI Weather Advisor'}
+        </Text>
+        {!loading ? (
+          <Btn title="Reload Weather Telemetry" onPress={onRefresh} color={C.forest} small style={{ marginTop: 14 }} />
+        ) : null}
+      </View>
+    );
+  }
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
-        {/* Header */}
-        <View style={s.modalHeader}>
-          <TouchableOpacity onPress={onClose} style={s.closeModalBtn}>
-            <Ionicons name="close" size={22} color={C.text} />
-          </TouchableOpacity>
-          <View style={{ flex: 1, alignItems: 'center' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-
-              <Text style={s.modalTitle}>AI WEATHER & HAZARD ADVISOR</Text>
-            </View>
-            <Text style={s.modalSub}>Predictive Campus Emergency Intelligence</Text>
-          </View>
-          <TouchableOpacity onPress={onRefresh} style={s.refreshHeaderBtn}>
-            <Ionicons name="refresh" size={18} color={C.blue} />
-          </TouchableOpacity>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: C.bg }}
+      contentContainerStyle={{ padding: 18, paddingBottom: 44 }}
+      refreshControl={
+        <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.forest} />
+      }
+    >
+      {/* Page Header */}
+      <View style={s.pageSubHeaderRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.pageSubHeaderTitle}>AI WEATHER &amp; HAZARD ADVISOR</Text>
+          <Text style={s.pageSubHeaderDesc}>Predictive Campus Emergency Intelligence</Text>
         </View>
-
-        <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 50 }}>
+        <TouchableOpacity onPress={onRefresh} style={s.refreshHeaderBtn} activeOpacity={0.75}>
+          {loading ? (
+            <ActivityIndicator size="small" color={C.forest} />
+          ) : (
+            <Ionicons name="refresh" size={18} color={C.forest} />
+          )}
+        </TouchableOpacity>
+      </View>
           {/* Live Weather HUD Banner */}
           <View style={[s.weatherHudCard, { borderColor: weather.color }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -581,6 +557,17 @@ function WeatherSafetyModal({ visible, weather, analysis, onClose, onRefresh, on
                   <Text style={s.warningSignLabel}>⚠️ WARNING SIGNS IN CLASSMATES:</Text>
                   <Text style={s.warningSignText}>{em.warningSign}</Text>
                 </View>
+
+                {onTriggerSos && em.type && em.type !== 'other' ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => onTriggerSos(em.type, `Weather hazard alert: ${em.title}`)}
+                    style={s.reportHazardBtn}
+                  >
+                    <Ionicons name="warning" size={14} color={C.redDark} style={{ marginRight: 6 }} />
+                    <Text style={s.reportHazardBtnText}>Report this incident via SOS</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             ))}
           </View>
@@ -665,36 +652,58 @@ function WeatherSafetyModal({ visible, weather, analysis, onClose, onRefresh, on
               ))}
             </View>
           )}
-
-          <Btn
-            title="CLOSE SAFETY ADVISOR"
-            onPress={onClose}
-            outline
-            color={C.sub}
-            style={{ marginTop: 24 }}
-          />
-        </ScrollView>
-      </View>
-    </Modal>
+    </ScrollView>
   );
 }
 
-// Student Profile Dashboard Modal
+// Helper: derive separated name parts if legacy account only stored combined `name`
+function deriveNameParts(user) {
+  if (user?.firstName || user?.lastName) {
+    return {
+      firstName: user.firstName || '',
+      middleName: user.middleName || user.middleInitial?.replace(/\.$/, '') || '',
+      lastName: user.lastName || '',
+    };
+  }
+  const parts = String(user?.name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: '', middleName: '', lastName: '' };
+  if (parts.length === 1) return { firstName: parts[0], middleName: '', lastName: '' };
+  if (parts.length === 2) return { firstName: parts[0], middleName: '', lastName: parts[1] };
+  return {
+    firstName: parts[0],
+    middleName: parts.slice(1, -1).join(' ').replace(/\.$/, ''),
+    lastName: parts[parts.length - 1],
+  };
+}
+
+// User Profile Dashboard Modal
 function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
-  const [name, setName] = useState(user?.name || '');
-  const [idNumber, setIdNumber] = useState(user?.idNumber || '');
+  const initialParts = deriveNameParts(user);
+  const [firstName, setFirstName] = useState(initialParts.firstName);
+  const [middleName, setMiddleName] = useState(initialParts.middleName);
+  const [lastName, setLastName] = useState(initialParts.lastName);
   const [phone, setPhone] = useState(user?.phone || '');
   const [avatar, setAvatar] = useState(user?.avatar || null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (visible && user) {
-      setName(user.name || '');
-      setIdNumber(user.idNumber || '');
+      const parts = deriveNameParts(user);
+      setFirstName(parts.firstName);
+      setMiddleName(parts.middleName);
+      setLastName(parts.lastName);
       setPhone(user.phone || '');
       setAvatar(user.avatar || null);
     }
   }, [visible, user]);
+
+  const middleInitial = middleName.trim()
+    ? `${middleName.trim()[0].toUpperCase()}.`
+    : user?.middleInitial || '';
+  const displayFullName =
+    [firstName.trim(), middleInitial, lastName.trim()].filter(Boolean).join(' ') ||
+    user?.name ||
+    'User';
 
   const pickFromGallery = async () => {
     try {
@@ -759,20 +768,22 @@ function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
   };
 
   const saveProfile = async () => {
-    if (!name.trim()) {
-      Alert.alert('Validation Error', 'Full name is required.');
+    if (!firstName.trim() || !lastName.trim()) {
+      Alert.alert('Validation Error', 'First name and last name are required.');
       return;
     }
     setSaving(true);
     try {
       const { user: updated } = await api.patch('/api/me', {
-        name: name.trim(),
-        idNumber: idNumber.trim(),
+        firstName: firstName.trim(),
+        middleName: middleName.trim(),
+        lastName: lastName.trim(),
+        name: displayFullName,
         phone: phone.trim(),
         avatar,
       });
       onUpdated(updated);
-      Alert.alert('Profile Saved', 'Your student profile details have been successfully updated.');
+      Alert.alert('Profile Saved', 'Your profile details have been successfully updated.');
       onClose();
     } catch (e) {
       Alert.alert('Save Failed', e.message);
@@ -793,8 +804,8 @@ function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
             <Ionicons name="close" size={22} color={C.text} />
           </TouchableOpacity>
           <View style={{ flex: 1, alignItems: 'center' }}>
-            <Text style={s.modalTitle}>STUDENT PROFILE</Text>
-            <Text style={s.modalSub}>Campus Safety ID & Information</Text>
+            <Text style={s.modalTitle}>USER PROFILE</Text>
+            <Text style={s.modalSub}>Campus Safety Account Information</Text>
           </View>
           <TouchableOpacity onPress={saveProfile} disabled={saving} style={s.saveHeaderBtn}>
             {saving ? (
@@ -812,7 +823,7 @@ function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
           {/* Avatar Hero Banner */}
           <View style={s.avatarCard}>
             <View style={s.avatarContainer}>
-              <Avatar uri={avatar} name={name} size="xl" color={C.indigo} />
+              <Avatar uri={avatar} name={displayFullName} size="xl" color={C.indigo} />
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={chooseAvatarOption}
@@ -821,6 +832,8 @@ function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
                 <Ionicons name="camera" size={18} color="#0E2012" />
               </TouchableOpacity>
             </View>
+
+            <Text style={s.profileDisplayName}>{displayFullName}</Text>
 
             <TouchableOpacity
               activeOpacity={0.7}
@@ -835,7 +848,7 @@ function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
 
             <View style={s.verifiedRow}>
               <Ionicons name="shield-checkmark" size={16} color={C.green} style={{ marginRight: 5 }} />
-              <Text style={s.verifiedText}>Verified Campus Student Account</Text>
+              <Text style={s.verifiedText}>Verified Campus User Account</Text>
             </View>
           </View>
 
@@ -843,18 +856,29 @@ function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
           <Text style={s.profileSectionTitle}>PERSONAL INFORMATION</Text>
 
           <Field
-            label="Full Name"
-            value={name}
-            onChangeText={setName}
-            placeholder="e.g. Maria Santos"
+            label="First Name"
+            value={firstName}
+            onChangeText={setFirstName}
+            placeholder="First Name"
           />
 
           <Field
-            label="Student ID Number"
-            value={idNumber}
-            onChangeText={setIdNumber}
-            placeholder="e.g. 2024-10892"
-            autoCapitalize="characters"
+            label="Middle Name (Optional)"
+            value={middleName}
+            onChangeText={setMiddleName}
+            placeholder="Middle Name"
+            helper={
+              middleInitial
+                ? `Middle initial displayed in profile: ${middleInitial}`
+                : 'Optional — middle initial appears in your profile name.'
+            }
+          />
+
+          <Field
+            label="Last Name"
+            value={lastName}
+            onChangeText={setLastName}
+            placeholder="Last Name"
           />
 
           <Field
@@ -867,20 +891,22 @@ function StudentProfileModal({ visible, user, onClose, onUpdated, onLogout }) {
           />
 
           {/* Account Details Card */}
-          <Text style={[s.profileSectionTitle, { marginTop: 10 }]}>ACCOUNT SECURITY</Text>
+          <Text style={[s.profileSectionTitle, { marginTop: 10 }]}>ACCOUNT DETAILS</Text>
           <View style={s.infoCard}>
             <View style={s.infoRow}>
-              <Ionicons name="mail-outline" size={18} color={C.sub} style={{ marginRight: 10 }} />
+              <Ionicons name="person-circle-outline" size={18} color={C.sub} style={{ marginRight: 10 }} />
               <View style={{ flex: 1 }}>
-                <Text style={s.infoLabel}>REGISTERED EMAIL</Text>
-                <Text style={s.infoValue}>{user?.email}</Text>
+                <Text style={s.infoLabel}>USERNAME</Text>
+                <Text style={s.infoValue}>
+                  {user?.username ? `@${user.username}` : firstName.toLowerCase() || 'user'}
+                </Text>
               </View>
-              <Badge text="VERIFIED" color={C.green} bg={C.greenBg} size="sm" />
+              <Badge text="ACTIVE" color={C.green} bg={C.greenBg} size="sm" />
             </View>
             <View style={[s.infoRow, { marginTop: 12, borderTopWidth: 1, borderTopColor: C.borderLight, paddingTop: 10 }]}>
               <Ionicons name="time-outline" size={18} color={C.sub} style={{ marginRight: 10 }} />
               <View style={{ flex: 1 }}>
-                <Text style={s.infoLabel}>ENROLLED SINCE</Text>
+                <Text style={s.infoLabel}>MEMBER SINCE</Text>
                 <Text style={s.infoValue}>{fmtTime(user?.createdAt) || 'Recent'}</Text>
               </View>
             </View>
@@ -2275,7 +2301,14 @@ const s = StyleSheet.create({
   },
   avatarContainer: {
     position: 'relative',
-    marginBottom: 12,
+    marginBottom: 10,
+  },
+  profileDisplayName: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: C.text,
+    marginBottom: 10,
+    textAlign: 'center',
   },
   cameraBadge: {
     position: 'absolute',
@@ -2403,6 +2436,57 @@ const s = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     flex: 1,
+  },
+  sosDashboardScroll: {
+    flexGrow: 1,
+    padding: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pageSubHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  pageSubHeaderTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: C.text,
+    letterSpacing: 0.4,
+  },
+  pageSubHeaderDesc: {
+    fontSize: 12,
+    color: C.sub,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  campusAddressText: {
+    fontSize: 11,
+    color: C.muted,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  campusGuideCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: C.borderLight,
+    ...SHADOWS.sm,
+  },
+  campusGuideTitle: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: C.forest,
+    letterSpacing: 0.6,
+  },
+  campusGuideText: {
+    fontSize: 12,
+    color: C.textSecondary,
+    lineHeight: 18,
+    marginTop: 4,
   },
   antiPrankBanner: {
     flexDirection: 'row',

@@ -21,6 +21,7 @@ import { api, getToken } from '../api';
 import AlertModal from '../components/AlertModal';
 import ReportDetail from '../components/ReportDetail';
 import ReportList, { sortActive } from '../components/ReportList';
+import TransactionSummary from '../components/TransactionSummary';
 import { registerResponderPushToken, stopEmergencyAlarmSound, stopResponderVibration } from '../services/notifications';
 import { ResponderService } from '../services/responderService';
 
@@ -182,13 +183,23 @@ export default function ResponderHome() {
               </View>
             }
           />
-        ) : (
+        ) : tab === 'history' ? (
           <ReportList
             data={history}
             loading={loading}
             onRefresh={reload}
             onPress={(r) => setSelectedId(r.id)}
             empty="No closed reports in archive."
+          />
+        ) : (
+          <TransactionSummary
+            reports={reports}
+            loading={loading}
+            onRefresh={reload}
+            onSelectReport={(r) => setSelectedId(r.id)}
+            isStudent={false}
+            headerTitle="One-Page Transaction Summary"
+            headerSubtitle="Complete overview of all emergency cases, details & statuses"
           />
         )}
       </View>
@@ -199,6 +210,7 @@ export default function ResponderHome() {
         tabs={[
           { key: 'live', label: 'Live Alerts', badge: waiting },
           { key: 'history', label: 'History' },
+          { key: 'summary', label: 'Summary' },
         ]}
       />
 

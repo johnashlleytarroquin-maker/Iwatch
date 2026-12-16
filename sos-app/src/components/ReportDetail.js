@@ -25,7 +25,13 @@ const ACTION_TEXT = {
   cancelled: 'Cancelled by Student',
 };
 
-export default function ReportDetail({ report, onClose, onChanged }) {
+export default function ReportDetail({
+  report,
+  onClose,
+  onChanged,
+  readOnly = false,
+  showStudent = true,
+}) {
   const [timeline, setTimeline] = useState([]);
   const [busy, setBusy] = useState(false);
 
@@ -138,34 +144,38 @@ export default function ReportDetail({ report, onClose, onChanged }) {
           </Card>
 
           {/* Student Profile Section */}
-          <Text style={s.sectionHeader}>REPORTED BY (STUDENT)</Text>
-          <Card style={s.card}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Avatar
-                uri={report.studentAvatar}
-                name={report.studentName}
-                size="md"
-                color={C.indigo}
-                style={{ marginRight: 12 }}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={s.studentName}>{report.studentName}</Text>
-                <Text style={s.studentMeta}>
-                  {report.studentIdNumber ? `ID: ${report.studentIdNumber}` : 'Student'}
-                </Text>
-              </View>
-            </View>
-            {report.studentPhone ? (
-              <Btn
-                title={`Call ${report.studentPhone}`}
-                onPress={() => Linking.openURL(`tel:${report.studentPhone}`)}
-                color={C.green}
-                small
-                icon={<Ionicons name="call" size={16} color="#fff" />}
-                style={{ marginTop: 12 }}
-              />
-            ) : null}
-          </Card>
+          {showStudent ? (
+            <>
+              <Text style={s.sectionHeader}>REPORTED BY (STUDENT)</Text>
+              <Card style={s.card}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Avatar
+                    uri={report.studentAvatar}
+                    name={report.studentName}
+                    size="md"
+                    color={C.indigo}
+                    style={{ marginRight: 12 }}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.studentName}>{report.studentName}</Text>
+                    <Text style={s.studentMeta}>
+                      {report.studentIdNumber ? `ID: ${report.studentIdNumber}` : 'Student'}
+                    </Text>
+                  </View>
+                </View>
+                {report.studentPhone ? (
+                  <Btn
+                    title={`Call ${report.studentPhone}`}
+                    onPress={() => Linking.openURL(`tel:${report.studentPhone}`)}
+                    color={C.green}
+                    small
+                    icon={<Ionicons name="call" size={16} color="#fff" />}
+                    style={{ marginTop: 12 }}
+                  />
+                ) : null}
+              </Card>
+            </>
+          ) : null}
 
           {/* Note / Details */}
           {report.note ? (
@@ -194,7 +204,7 @@ export default function ReportDetail({ report, onClose, onChanged }) {
           ) : null}
 
           {/* Action Deck for Active Incidents */}
-          {active && (
+          {!readOnly && active && (
             <View style={s.actionDeck}>
               <Text style={s.sectionHeader}>DISPATCH ACTIONS</Text>
               {idx < 1 && (

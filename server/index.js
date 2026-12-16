@@ -4,13 +4,13 @@ const cors = require('cors');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Server } = require('socket.io');
-const { sendOtpEmail } = require('./mailer');
 const {
   supabase,
   JWT_SECRET,
   findUserById,
   findUserByEmail,
   findUserByIdentifier,
+  getUserProfileMeta,
   createUser,
   updateUser,
   getUsers,
@@ -39,9 +39,29 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
 // ---------- helpers ----------
-const publicUser = (u) => ({
+function formatNameParts({ firstName, middleName, lastName, fallbackName }) {
+  const cleanFirst = String(firstName || '').trim();
+  const cleanMiddle = String(middleName || '').trim();
+  const cleanLast = String(lastName || '').trim();
+  const middleInitial = cleanMiddle ? `${cleanMiddle[0].toUpperCase()}.` : '';
+  const combined = [cleanFirst, middleInitial, cleanLast].filter(Boolean).join(' ');
+  return {
+    firstName: cleanFirst,
+    middleName: cleanMiddle,
+    middleInitial,
+    lastName: cleanLast,
+    fullName: combined || String(fallbackName || '').trim(),
+  };
+}
+
+const publicUser = (u, meta = {}) => ({
   id: u.id,
   name: u.name,
+  username: meta.username || null,
+  firstName: meta.firstName || null,
+  middleName: meta.middleName || null,
+  middleInitial: meta.middleInitial || null,
+  lastName: meta.lastName || null,
   email: u.email,
   role: u.role,
   status: u.status,
@@ -50,6 +70,11 @@ const publicUser = (u) => ({
   avatar: u.avatar || null,
   createdAt: u.created_at,
 });
+
+async function enrichUser(u) {
+  const meta = await getUserProfileMeta(u.id);
+  return publicUser(u, meta);
+}
 
 const wrap = (fn) => (req, res, next) => {
   Promise.resolve(fn(req, res, next)).catch((e) => {
@@ -78,36 +103,44 @@ async function auth(req, res, next) {
 const role = (...roles) => (req, res, next) =>
   roles.includes(req.user.role) ? next() : res.status(403).json({ error: 'Not allowed for your role' });
 
-// Helper: check if a user has verified their Gmail address
-async function isEmailVerified(u) {
-  if (!u) return false;
-  if (u.status === 'approved') return true;
-  const { data, error } = await supabase
-    .from('audit_log')
-    .select('id')
-    .eq('target_type', 'user')
-    .eq('action', 'email_verified')
-    .eq('target_id', u.id)
-    .limit(1);
-  return Boolean(!error && data && data.length > 0);
-}
-
 // ---------- auth routes ----------
 app.get('/api/health', (_req, res) => res.json({ ok: true, database: 'supabase' }));
 
 app.post('/api/auth/register', wrap(async (req, res) => {
-  const { name, suffix, username, email, password, role: wanted, idNumber, phone } = req.body || {};
-  if (!name || !email || !password) return res.status(400).json({ error: 'Name, email and password are required' });
-  if (!['student', 'responder'].includes(wanted)) return res.status(400).json({ error: 'Role must be student or responder' });
-  if (String(password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+  const {
+    firstName,
+    middleName,
+    lastName,
+    name,
+    username,
+    email,
+    password,
+    phone,
+  } = req.body || {};
+
+  const formatted = formatNameParts({
+    firstName,
+    middleName,
+    lastName,
+    fallbackName: name,
+  });
+
+  if (!formatted.firstName || !formatted.lastName) {
+    if (!formatted.fullName) {
+      return res.status(400).json({ error: 'First name and last name are required.' });
+    }
+  }
+  if (!password || String(password).length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
 
   // Clean username
   const cleanUsername = String(username || '').trim().toLowerCase();
   if (!cleanUsername || cleanUsername.length < 3) {
-    return res.status(400).json({ error: 'Username must be at least 3 characters' });
+    return res.status(400).json({ error: 'Username must be at least 3 characters.' });
   }
   if (!/^[a-z0-9_.-]+$/.test(cleanUsername)) {
-    return res.status(400).json({ error: 'Username can only contain letters, numbers, underscores, and periods' });
+    return res.status(400).json({ error: 'Username can only contain letters, numbers, underscores, and periods.' });
   }
 
   // Check if username is already taken
@@ -116,194 +149,70 @@ app.post('/api/auth/register', wrap(async (req, res) => {
     return res.status(409).json({ error: 'That username is already taken. Please choose another.' });
   }
 
-  // Require valid Gmail address
-  const em = String(email).trim().toLowerCase();
-  if (!em.endsWith('@gmail.com') || em.length <= 10) {
-    return res.status(400).json({ error: 'A valid Gmail address (@gmail.com) is required for registration.' });
+  // Internal unique email placeholder if email is omitted (satisfies Supabase users.email constraint)
+  const internalEmail = email
+    ? String(email).trim().toLowerCase()
+    : `${cleanUsername}@users.iwatch.local`;
+
+  const existingEmail = await findUserByEmail(internalEmail);
+  if (existingEmail) {
+    return res.status(409).json({ error: 'An account with this username already exists.' });
   }
 
-  const existing = await findUserByEmail(em);
-  if (existing) {
-    const verified = await isEmailVerified(existing);
-    if (!verified) {
-      // Allow unverified users to get a fresh OTP and complete verification
-      const otp = String(Math.floor(100000 + Math.random() * 900000));
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-      await supabase.from('audit_log').insert({
-        actor_id: existing.id,
-        action: 'otp_request',
-        target_type: 'otp',
-        target_id: existing.id,
-        details: JSON.stringify({ otp, expiresAt, email: em, role: existing.role }),
-      });
-      const mailRes = await sendOtpEmail(em, otp, existing.name);
-      return res.status(200).json({
-        status: 'pending',
-        requiresOtp: true,
-        email: em,
-        userId: existing.id,
-        message: 'This Gmail is registered but not yet verified. A fresh 6-digit code has been sent to your Gmail.',
-        devOtp: mailRes.simulated ? otp : undefined,
-      });
-    }
-    return res.status(409).json({ error: 'That Gmail address is already registered.' });
-  }
+  // Responder registration is disabled; all new registrations are User ('student' role internally)
+  const assignedRole = 'student';
+  const initialStatus = STUDENT_NEEDS_APPROVAL ? 'pending' : 'approved';
 
-  // Format full name with optional suffix (e.g. Juan Dela Cruz Jr.)
-  const cleanSuffix = String(suffix || '').trim();
-  const cleanName = String(name).trim();
-  const finalFullName = cleanSuffix ? `${cleanName} ${cleanSuffix}` : cleanName;
-
-  // Create user with status 'pending' (satisfies DB constraint until OTP verified)
   const newUser = await createUser({
-    name: finalFullName,
-    email: em,
+    name: formatted.fullName,
+    email: internalEmail,
     password_hash: bcrypt.hashSync(String(password), 10),
-    role: wanted,
-    status: 'pending',
-    id_number: idNumber || null,
-    phone: phone || null,
+    role: assignedRole,
+    status: initialStatus,
+    id_number: null,
+    phone: phone ? String(phone).trim() : null,
   });
 
-  // Store username & suffix metadata
+  const metaPayload = {
+    username: cleanUsername,
+    firstName: formatted.firstName || formatted.fullName,
+    middleName: formatted.middleName || null,
+    middleInitial: formatted.middleInitial || null,
+    lastName: formatted.lastName || null,
+  };
+
+  // Store username & separated name metadata
   await supabase.from('audit_log').insert({
     actor_id: newUser.id,
     action: 'user_profile_meta',
     target_type: 'username',
     target_id: newUser.id,
-    details: JSON.stringify({
-      username: cleanUsername,
-      suffix: cleanSuffix || null,
-      rawName: cleanName,
-    }),
+    details: JSON.stringify(metaPayload),
   });
 
-  await audit(newUser.id, 'register', 'user', newUser.id, `${wanted} registered (${cleanUsername}, pending verification)`);
+  await audit(newUser.id, 'register', 'user', newUser.id, `user registered (${cleanUsername})`);
 
-  // Generate 6-digit verification code (valid for 10 minutes)
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  await supabase.from('audit_log').insert({
-    actor_id: newUser.id,
-    action: 'otp_request',
-    target_type: 'otp',
-    target_id: newUser.id,
-    details: JSON.stringify({ otp, expiresAt, email: em, role: wanted }),
-  });
+  if (initialStatus !== 'approved') {
+    io.to('admins').emit('user:pending', { id: newUser.id, name: newUser.name, role: newUser.role });
+  }
 
-  const mailRes = await sendOtpEmail(em, otp, newUser.name);
+  const token = initialStatus === 'approved'
+    ? jwt.sign({ id: newUser.id }, JWT_SECRET, { expiresIn: '3650d' })
+    : undefined;
 
   res.status(201).json({
-    status: 'pending',
-    requiresOtp: true,
-    email: em,
-    userId: newUser.id,
-    message: 'A 6-digit verification code has been sent to your Gmail. Please enter it to complete registration.',
-    devOtp: mailRes.simulated ? otp : undefined,
-  });
-}));
-
-// Verify 6-digit OTP code sent to user's Gmail
-app.post('/api/auth/verify-otp', wrap(async (req, res) => {
-  const { email, otp } = req.body || {};
-  if (!email || !otp) return res.status(400).json({ error: 'Email and OTP verification code are required.' });
-
-  const em = String(email).trim().toLowerCase();
-  const u = await findUserByEmail(em);
-  if (!u) return res.status(404).json({ error: 'No account found with this Gmail address.' });
-
-  if (await isEmailVerified(u)) {
-    return res.json({ message: 'Your Gmail is already verified. You can sign in now.' });
-  }
-
-  // Retrieve latest OTP record
-  const { data: logs, error: logErr } = await supabase
-    .from('audit_log')
-    .select('*')
-    .eq('target_type', 'otp')
-    .eq('target_id', u.id)
-    .order('id', { ascending: false })
-    .limit(1);
-
-  if (logErr || !logs || logs.length === 0) {
-    return res.status(400).json({ error: 'No verification code found. Please tap "Resend Code".' });
-  }
-
-  let record = {};
-  try {
-    record = JSON.parse(logs[0].details || '{}');
-  } catch {}
-
-  if (new Date() > new Date(record.expiresAt)) {
-    return res.status(400).json({ error: 'Verification code has expired. Please tap "Resend Code".' });
-  }
-
-  if (record.otp !== String(otp).trim()) {
-    return res.status(400).json({ error: 'Incorrect verification code. Please check your Gmail and try again.' });
-  }
-
-  // OTP verified! Record in audit_log
-  await audit(u.id, 'email_verified', 'user', u.id, `${u.email} verified via Gmail OTP`);
-
-  // Activate student or notify admin for responder
-  const isApproved = u.role === 'student' && !STUDENT_NEEDS_APPROVAL;
-  const newStatus = isApproved ? 'approved' : 'pending';
-  const updated = isApproved ? await updateUser(u.id, { status: newStatus }) : u;
-
-  if (!isApproved) {
-    io.to('admins').emit('user:pending', { id: u.id, name: u.name, role: u.role });
-    return res.json({
-      status: 'pending',
-      user: publicUser(updated),
-      message: 'Gmail verified! Your responder account is waiting for school administrator approval before you can sign in.',
-    });
-  }
-
-  // Auto-approved student: issue JWT token immediately (permanent 10-year session)
-  const token = jwt.sign({ id: u.id }, JWT_SECRET, { expiresIn: '3650d' });
-  res.json({
-    status: 'approved',
+    status: initialStatus,
     token,
-    user: publicUser(updated),
-    message: 'Gmail verified successfully! Welcome to Iwatch.',
-  });
-}));
-
-// Resend 6-digit OTP code to Gmail
-app.post('/api/auth/resend-otp', wrap(async (req, res) => {
-  const { email } = req.body || {};
-  if (!email) return res.status(400).json({ error: 'Email is required.' });
-
-  const em = String(email).trim().toLowerCase();
-  const u = await findUserByEmail(em);
-  if (!u) return res.status(404).json({ error: 'No account found with this Gmail address.' });
-
-  if (await isEmailVerified(u)) {
-    return res.status(400).json({ error: 'Your account is already verified. Please sign in.' });
-  }
-
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  await supabase.from('audit_log').insert({
-    actor_id: u.id,
-    action: 'otp_request',
-    target_type: 'otp',
-    target_id: u.id,
-    details: JSON.stringify({ otp, expiresAt, email: u.email, role: u.role }),
-  });
-
-  const mailRes = await sendOtpEmail(u.email, otp, u.name);
-
-  res.json({
-    success: true,
-    message: 'A fresh 6-digit verification code has been sent to your Gmail.',
-    devOtp: mailRes.simulated ? otp : undefined,
+    user: publicUser(newUser, metaPayload),
+    message: initialStatus === 'approved'
+      ? 'Account created successfully! Please sign in with your username and password.'
+      : 'Account created and awaiting administrator approval.',
   });
 }));
 
 app.post('/api/auth/login', wrap(async (req, res) => {
   const { username, email, identifier, password } = req.body || {};
-  const loginId = String(identifier || username || email || '').trim();
+  const loginId = String(username || identifier || email || '').trim();
   if (!loginId || !password) {
     return res.status(400).json({ error: 'Username and password are required' });
   }
@@ -313,46 +222,54 @@ app.post('/api/auth/login', wrap(async (req, res) => {
     return res.status(401).json({ error: 'Wrong username or password' });
   }
 
-  const verified = await isEmailVerified(u);
-  if (!verified) {
-    // Send a fresh OTP code so they can verify easily
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    await supabase.from('audit_log').insert({
-      actor_id: u.id,
-      action: 'otp_request',
-      target_type: 'otp',
-      target_id: u.id,
-      details: JSON.stringify({ otp, expiresAt, email: u.email, role: u.role }),
-    });
-    const mailRes = await sendOtpEmail(u.email, otp, u.name);
-
-    return res.status(403).json({
-      error: 'Your Gmail address is not verified yet. We sent a verification code to your Gmail.',
-      unverified: true,
-      email: u.email,
-      userId: u.id,
-      devOtp: mailRes.simulated ? otp : undefined,
-    });
-  }
-
   if (u.status === 'pending') return res.status(403).json({ error: 'Your account is waiting for admin approval' });
   if (u.status === 'rejected') return res.status(403).json({ error: 'Your registration was rejected. Contact the school admin.' });
   if (u.status === 'disabled') return res.status(403).json({ error: 'Your account has been disabled. Contact the school admin.' });
+
   // Permanent 10-year session (does not expire when user closes app)
   const token = jwt.sign({ id: u.id }, JWT_SECRET, { expiresIn: '3650d' });
-  res.json({ token, user: publicUser(u) });
+  const enriched = await enrichUser(u);
+  res.json({ token, user: enriched });
 }));
 
-app.get('/api/me', auth, (req, res) => res.json({ user: publicUser(req.user) }));
+app.get('/api/me', auth, wrap(async (req, res) => {
+  res.json({ user: await enrichUser(req.user) });
+}));
 
 app.patch('/api/me', auth, wrap(async (req, res) => {
-  const { name, phone, idNumber, avatar } = req.body || {};
+  const { firstName, middleName, lastName, name, phone, idNumber, avatar } = req.body || {};
   const updates = {};
+  const existingMeta = await getUserProfileMeta(req.user.id);
+  let nextMeta = { ...existingMeta };
 
-  if (typeof name === 'string' && name.trim()) {
+  if (firstName !== undefined || middleName !== undefined || lastName !== undefined) {
+    const formatted = formatNameParts({
+      firstName: firstName ?? existingMeta.firstName,
+      middleName: middleName ?? existingMeta.middleName,
+      lastName: lastName ?? existingMeta.lastName,
+      fallbackName: name || req.user.name,
+    });
+    if (formatted.fullName) {
+      updates.name = formatted.fullName;
+    }
+    nextMeta = {
+      ...existingMeta,
+      firstName: formatted.firstName || existingMeta.firstName || null,
+      middleName: formatted.middleName || null,
+      middleInitial: formatted.middleInitial || null,
+      lastName: formatted.lastName || existingMeta.lastName || null,
+    };
+    await supabase.from('audit_log').insert({
+      actor_id: req.user.id,
+      action: 'user_profile_meta',
+      target_type: 'username',
+      target_id: req.user.id,
+      details: JSON.stringify(nextMeta),
+    });
+  } else if (typeof name === 'string' && name.trim()) {
     updates.name = name.trim();
   }
+
   if (phone !== undefined) {
     updates.phone = phone ? String(phone).trim() : null;
   }
@@ -369,7 +286,7 @@ app.patch('/api/me', auth, wrap(async (req, res) => {
     await audit(req.user.id, 'profile_update', 'user', req.user.id, 'updated profile');
   }
 
-  res.json({ user: publicUser(updatedUser) });
+  res.json({ user: publicUser(updatedUser, nextMeta) });
 }));
 
 // Save / remove Expo push token for emergency mobile alerts

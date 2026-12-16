@@ -93,6 +93,23 @@ async function findUserByIdentifier(identifier) {
   return null;
 }
 
+async function getUserProfileMeta(userId) {
+  try {
+    const { data, error } = await supabase
+      .from('audit_log')
+      .select('details')
+      .eq('target_type', 'username')
+      .eq('target_id', userId)
+      .order('id', { ascending: false })
+      .limit(1);
+
+    if (!error && data && data.length > 0) {
+      return JSON.parse(data[0].details || '{}');
+    }
+  } catch {}
+  return {};
+}
+
 async function createUser({ name, email, password_hash, role, status, id_number, phone }) {
   const { data, error } = await supabase
     .from('users')
@@ -333,6 +350,7 @@ module.exports = {
   findUserById,
   findUserByEmail,
   findUserByIdentifier,
+  getUserProfileMeta,
   createUser,
   updateUser,
   getUsers,
