@@ -109,7 +109,13 @@ const role = (...roles) => (req, res, next) =>
   roles.includes(req.user.role) ? next() : res.status(403).json({ error: 'Not allowed for your role' });
 
 // ---------- auth routes ----------
-app.get('/api/health', (_req, res) => res.json({ ok: true, database: 'supabase' }));
+app.get('/api/health', (_req, res) =>
+  res.json({
+    ok: true,
+    database: 'supabase',
+    features: ['responder-gc', 'voice-location', 'admin-responder-register'],
+  })
+);
 
 app.post('/api/auth/register', wrap(async (req, res) => {
   const {

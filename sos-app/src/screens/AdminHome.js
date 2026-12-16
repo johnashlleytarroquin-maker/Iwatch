@@ -692,7 +692,14 @@ function RegisterResponderModal({ visible, onClose, onRegistered }) {
       );
       onRegistered(res.user);
     } catch (e) {
-      Alert.alert('Registration Failed', e.message);
+      if (e.status === 404) {
+        Alert.alert(
+          'Server Updating',
+          'The responder registration endpoint is not live on the cloud server yet. Please wait 1–2 minutes for Render to finish deploying (or click "Manual Deploy → Deploy latest commit" on Render Dashboard) and try again.'
+        );
+      } else {
+        Alert.alert('Registration Failed', e.message);
+      }
     } finally {
       setSaving(false);
     }
