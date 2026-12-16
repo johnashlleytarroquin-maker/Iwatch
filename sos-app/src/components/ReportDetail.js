@@ -3,27 +3,18 @@ import {
   Alert,
   Linking,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api';
-import { Avatar, Badge, Btn, Card, Field, Header, TypeIcon } from '../ui';
+import { Avatar, Badge, Btn, Card, Header, TypeIcon } from '../ui';
 import { ACTIVE, C, SHADOWS, STATUS, TYPES, fmtTime, reportClassificationInfo } from '../theme';
 
 const ORDER = ['open', 'acknowledged', 'on_the_way'];
-
-const ACTION_TEXT = {
-  created: 'SOS Alert Triggered',
-  acknowledged: 'Dispatched & Acknowledged',
-  on_the_way: 'Responder En Route',
-  resolved: 'Incident Resolved & Closed',
-  cancelled: 'Cancelled by Student',
-};
 
 export default function ReportDetail({
   report,
@@ -32,25 +23,14 @@ export default function ReportDetail({
   readOnly = false,
   showStudent = true,
 }) {
-  const [timeline, setTimeline] = useState([]);
   const [busy, setBusy] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
   const [selectedClassification, setSelectedClassification] = useState(null);
-  const [resolutionNote, setResolutionNote] = useState('');
 
   useEffect(() => {
     if (!report) return;
     setResolveModalOpen(false);
     setSelectedClassification(report.classifiedByResponder ? report.type : null);
-    setResolutionNote('');
-    let alive = true;
-    api
-      .get(`/api/reports/${report.id}`)
-      .then((d) => alive && setTimeline(d.timeline || []))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
   }, [report?.id, report?.status]);
 
   if (!report) return null;
@@ -77,7 +57,6 @@ export default function ReportDetail({
 
   const confirmResolve = () => {
     setSelectedClassification(report.classifiedByResponder ? report.type : null);
-    setResolutionNote('');
     setResolveModalOpen(true);
   };
 
@@ -91,13 +70,8 @@ export default function ReportDetail({
     }
     setStatus('resolved', {
       type: selectedClassification,
-      note: resolutionNote.trim() || undefined,
     });
   };
-
-  const hasGps = report.lat != null && report.lng != null;
-  const openMap = () =>
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${report.lat},${report.lng}`);
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
@@ -130,38 +104,6 @@ export default function ReportDetail({
               <Badge text={st.short} color={st.color} bg={st.bg} />
             </View>
           </View>
-
-          {/* Location Section */}
-          <Text style={s.sectionHeader}>INCIDENT LOCATION</Text>
-          <Card style={s.card}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-              <View style={s.cardIcon}>
-                <Ionicons name="location" size={22} color={C.red} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.locTitle}>Reported Location</Text>
-                <Text style={s.locText}>{report.locationText || 'No specific room/floor entered'}</Text>
-                {hasGps ? (
-                  <View style={{ marginTop: 8 }}>
-                    <Text style={s.gpsCoordsText}>
-                      COORDINATES: {report.lat.toFixed(6)}, {report.lng.toFixed(6)}
-                    </Text>
-                    <Btn
-                      title="Open in Google Maps / Navigation"
-                      onPress={openMap}
-                      outline
-                      color={C.blue}
-                      small
-                      icon={<Ionicons name="map-outline" size={16} color={C.blue} />}
-                      style={{ marginTop: 8 }}
-                    />
-                  </View>
-                ) : (
-                  <Text style={s.noGpsText}>No GPS fix recorded from student device.</Text>
-                )}
-              </View>
-            </View>
-          </Card>
 
           {/* Student Profile Section */}
           {showStudent ? (
@@ -293,30 +235,6 @@ export default function ReportDetail({
               />
             </View>
           )}
-
-          {/* Timeline Audit Log */}
-          <Text style={s.sectionHeader}>AUDIT TRAIL & DISPATCH LOG</Text>
-          <Card style={s.card}>
-            {timeline.length === 0 ? (
-              <Text style={{ color: C.sub, fontSize: 13 }}>No events logged yet.</Text>
-            ) : (
-              timeline.map((e, i) => (
-                <View key={e.id || i} style={s.timelineItem}>
-                  <View style={s.timelineBullet}>
-                    <View style={s.timelineDot} />
-                    {i < timeline.length - 1 && <View style={s.timelineLine} />}
-                  </View>
-                  <View style={{ flex: 1, paddingBottom: 16 }}>
-                    <Text style={s.timelineAction}>{ACTION_TEXT[e.action] || e.action}</Text>
-                    <Text style={s.timelineMeta}>
-                      {fmtTime(e.createdAt)} {e.actorName ? `• ${e.actorName} (${e.actorRole || 'System'})` : ''}
-                    </Text>
-                    {e.details ? <Text style={s.timelineDetails}>{e.details}</Text> : null}
-                  </View>
-                </View>
-              ))
-            )}
-          </Card>
         </ScrollView>
 
         {/* Step 7: Responder Final Emergency Classification Modal upon Resolution */}
@@ -359,14 +277,6 @@ export default function ReportDetail({
                   })}
                 </View>
               </ScrollView>
-
-              <Field
-                label="Resolution Remarks (Optional)"
-                value={resolutionNote}
-                onChangeText={setResolutionNote}
-                placeholder="e.g. First aid administered, transported to clinic"
-                maxLength={250}
-              />
 
               <Btn
                 title="CONFIRM & RESOLVE INCIDENT"
@@ -462,11 +372,6 @@ const s = StyleSheet.create({
     color: C.text,
     marginTop: 2,
   },
-  gpsCoordsText: {
-    fontSize: 11,
-    color: C.sub,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-  },
   noGpsText: {
     color: C.sub,
     fontSize: 12,
@@ -498,47 +403,6 @@ const s = StyleSheet.create({
   },
   actionDeck: {
     marginTop: 6,
-  },
-
-  // Timeline
-  timelineItem: {
-    flexDirection: 'row',
-  },
-  timelineBullet: {
-    width: 24,
-    alignItems: 'center',
-    marginRight: 8,
-  },
-  timelineDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: C.blue,
-    marginTop: 4,
-  },
-  timelineLine: {
-    width: 2,
-    flex: 1,
-    backgroundColor: C.border,
-    marginVertical: 4,
-  },
-  timelineAction: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: C.text,
-  },
-  timelineMeta: {
-    fontSize: 11,
-    color: C.sub,
-    marginTop: 2,
-  },
-  timelineDetails: {
-    fontSize: 12,
-    color: C.textSecondary,
-    backgroundColor: C.bg,
-    borderRadius: 6,
-    padding: 6,
-    marginTop: 4,
   },
   langBadgeRow: {
     flexDirection: 'row',
